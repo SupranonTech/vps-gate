@@ -34,4 +34,4 @@
 5. **Cross-session conserved budgets:** OpenSSH `ForceCommand` is stateless per connection; it cannot cap aggregate actions or spend across concurrent agent sessions.
 6. **Compromised host kernel or root attacker:** An attacker who already holds root on the host can bypass `sshd` and alter local ledgers (anchor ledger head hashes off-host).
 
-Run `vps-gate report --profile <POLICY.toml> [--ledger <LEDGER.jsonl>]` to inspect both PQC posture and Layer 2 runtime gaps. For kernel eBPF LSM confinement, credential-zero brokering, pre-commit database wire custody, and conserved multi-session budgets, see [Supranon Pilot](https://supranon.com/pilot).
+Run `vps-gate report --profile <POLICY.toml> S--ledger <LEDGER.jsonl>]` to inspect both PQC posture and Layer 2 runtime gaps. For kernel eBPF LSM confinement, credential-zero brokering, pre-commit database wire custody, and conserved multi-session budgets, see SSupranon Pilot](https://supranon.com/pilot).

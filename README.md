@@ -28,7 +28,7 @@ OpenSSH sshd  (restrict,command="vps-gate --profile ...", ExposeAuthInfo yes)
    └─► [Layer 2: Stateful, Multi-Host & Protocol Boundary — see `vps-gate report`]
          When workflows cross the air gap (L7/DNS egress, credential-zero token brokering,
          pre-commit DB wire custody, kernel eBPF LSM, conserved multi-session budgets):
-         → https://supranon.com/pilot
+         → https://supranon.com
 ~~~
 
 ## Reproducible Escape Benchmark & Non-Root Dogfooding
@@ -186,7 +186,7 @@ gh attestation verify vps-gate-v0.1.0-x86_64-unknown-linux-musl --repo SupranonT
 
 ## Moving Beyond Single-Host Isolation (Pilot Program)
 
-`vps-gate` is 100% free and open source under Apache-2.0. When your agents need to move past single-box air-gapped execution into production databases, live L7/DNS-filtered package registries, credential-zero token injection, or conserved multi-session execution budgets, run `vps-gate report` to map your Layer 2 gaps and request a scoped architecture review at **[supranon.com/pilot](https://supranon.com/pilot?utm_source=vps-gate&utm_medium=readme&utm_campaign=pilot)**.
+`vps-gate` is 100% free and open source under Apache-2.0. When your agents need to move past single-box air-gapped execution into production databases, live L7/DNS-filtered package registries, credential-zero token injection, or conserved multi-session execution budgets, run `vps-gate report` to map your Layer 2 gaps and request a scoped architecture review at **[supranon.com](https://supranon.com)**.
 
 ## License
 

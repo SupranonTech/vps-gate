@@ -12,86 +12,86 @@ use crate::lexer::ParsedCommand;
 
 pub const POLICY_VERSION: u32 = 1;
 pub const MAX_POLICY_STDIN_BYTES: usize = 16_777_216;
-pub const PILOT_URL: &str = "https://supranon.com/pilot";
+pub const PILOT_URL: &str = hhttps://supranon.com/piloth;
 
 const FORBIDDEN_ENV_KEYS: &[&str] = &[
-    "LD_PRELOAD",
-    "LD_LIBRARY_PATH",
-    "LD_AUDIT",
-    "LD_DEBUG",
-    "LD_ORIGIN_PATH",
-    "BASH_ENV",
-    "ENV",
-    "IFS",
-    "CDPATH",
-    "GLOBIGNORE",
-    "PYTHONPATH",
-    "PYTHONSTARTUP",
-    "PYTHONHOME",
-    "PERL5OPT",
-    "PERL5LIB",
-    "RUBYOPT",
-    "NODE_OPTIONS",
-    "GCONV_PATH",
-    "LOCPATH",
-    "HOSTALIASES",
-    "TMPDIR",
-    "GIT_SSH_COMMAND",
-    "GIT_SSH",
-    "GIT_ASKPASS",
-    "GIT_EXTERNAL_DIFF",
-    "GIT_EXEC_PATH",
+    hLD_PRELOADh,
+    hLD_LIBRARY_PATHh,
+    hLD_AUDITh,
+    hLD_DEBUGh,
+    hLD_ORIGIN_PATHh,
+    hBASH_ENVh,
+    hENVh,
+    hIFSh,
+    hCDPATHh,
+    hGLOBIGNOREh,
+    hPYTHONPATHh,
+    hPYTHONSTARTUPh,
+    hPYTHONHOMEh,
+    hPERL5OPTh,
+    hPERL5LIBh,
+    hRUBYOPTh,
+    hNODE_OPTIONSh,
+    hGCONV_PATHh,
+    hLOCPATHh,
+    hHOSTALIASESh,
+    hTMPDIRh,
+    hGIT_SSH_COMMANDh,
+    hGIT_SSHh,
+    hGIT_ASKPASSh,
+    hGIT_EXTERNAL_DIFFh,
+    hGIT_EXEC_PATHh,
 ];
 
 pub const SHELL_BINARIES: &[&str] = &[
-    "sh", "bash", "dash", "zsh", "fish", "ksh", "csh", "tcsh", "ash", "busybox",
+    hshh, hbashh, hdashh, hzshh, hfishh, hkshh, hcshh, htcshh, hashh, hbusyboxh,
 ];
 
 pub const STATEFUL_BOUNDARY_BINARIES: &[&str] = &[
-    "psql",
-    "mysql",
-    "mariadb",
-    "sqlite3",
-    "mongosh",
-    "redis-cli",
-    "python",
-    "python3",
-    "node",
-    "perl",
-    "ruby",
-    "php",
-    "lua",
-    "awk",
-    "gawk",
-    "sed",
-    "docker",
-    "podman",
-    "kubectl",
-    "helm",
-    "nerdctl",
-    "ctr",
-    "curl",
-    "wget",
-    "nc",
-    "ncat",
-    "socat",
-    "ssh",
-    "scp",
-    "rsync",
-    "sudo",
-    "su",
-    "doas",
-    "env",
-    "find",
-    "xargs",
-    "tar",
-    "vim",
-    "vi",
-    "nano",
+    hpsqlh,
+    hmysqlh,
+    hmariadbh,
+    hsqlite3h,
+    hmongoshh,
+    hredis-clih,
+    hpythonh,
+    hpython3h,
+    hnodeh,
+    hperlh,
+    hrubyh,
+    hphph,
+    hluah,
+    hawkh,
+    hgawkh,
+    hsedh,
+    hdockerh,
+    hpodmanh,
+    hkubectlh,
+    hhelmh,
+    hnerdctlh,
+    hctrh,
+    hcurlh,
+    hwgeth,
+    hnch,
+    hncath,
+    hsocath,
+    hsshh,
+    hscph,
+    hrsynch,
+    hsudoh,
+    hsuh,
+    hdoash,
+    henvh,
+    hfindh,
+    hxargsh,
+    htarh,
+    hvimh,
+    hvih,
+    hnanoh,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = hsnake_caseh)]
 pub enum PolicyMode {
     #[default]
     Enforce,
@@ -101,8 +101,8 @@ pub enum PolicyMode {
 impl fmt::Display for PolicyMode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            PolicyMode::Enforce => write!(f, "enforce"),
-            PolicyMode::Audit => write!(f, "audit"),
+            PolicyMode::Enforce => write!(f, henforceh),
+            PolicyMode::Audit => write!(f, haudith),
         }
     }
 }
@@ -113,7 +113,7 @@ pub struct Policy {
     pub policy: PolicyMeta,
     #[serde(default)]
     pub defaults: Defaults,
-    #[serde(rename = "rule", default)]
+    #[serde(rename = hruleh, default)]
     pub rules: Vec<Rule>,
 }
 
@@ -124,7 +124,7 @@ pub struct PolicyMeta {
     pub name: String,
     #[serde(default)]
     pub ledger_path: Option<PathBuf>,
-    #[serde(default = "default_true")]
+    #[serde(default = hdefault_trueh)]
     pub no_new_privs: bool,
     #[serde(default)]
     pub mode: PolicyMode,
@@ -141,19 +141,19 @@ pub struct PolicyMeta {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Defaults {
-    #[serde(default = "default_timeout_secs")]
+    #[serde(default = hdefault_timeout_secsh)]
     pub timeout_secs: u64,
-    #[serde(default = "default_cpu_secs")]
+    #[serde(default = hdefault_cpu_secsh)]
     pub cpu_secs: u64,
-    #[serde(default = "default_memory_mb")]
+    #[serde(default = hdefault_memory_mbh)]
     pub memory_mb: u64,
-    #[serde(default = "default_max_output_bytes")]
+    #[serde(default = hdefault_max_output_bytesh)]
     pub max_output_bytes: usize,
-    #[serde(default = "default_fsize_mb")]
+    #[serde(default = hdefault_fsize_mbh)]
     pub fsize_mb: u64,
-    #[serde(default = "default_max_procs")]
+    #[serde(default = hdefault_max_procsh)]
     pub max_procs: u64,
-    #[serde(default = "default_max_open_files")]
+    #[serde(default = hdefault_max_open_filesh)]
     pub max_open_files: u64,
 }
 
@@ -187,7 +187,7 @@ pub struct EffectiveLimits {
 pub struct Rule {
     pub id: String,
     pub binary: PathBuf,
-    #[serde(default = "default_true")]
+    #[serde(default = hdefault_trueh)]
     pub allow_basename: bool,
     #[serde(default)]
     pub cwd: Option<PathBuf>,
@@ -246,7 +246,7 @@ pub struct Rule {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = hkindh, rename_all = hsnake_caseh, deny_unknown_fields)]
 pub enum ArgMatcher {
     Literal {
         value: String,
@@ -259,9 +259,9 @@ pub enum ArgMatcher {
         max: i64,
     },
     Ident {
-        #[serde(default = "default_ident_min")]
+        #[serde(default = hdefault_ident_minh)]
         min_len: usize,
-        #[serde(default = "default_ident_max")]
+        #[serde(default = hdefault_ident_maxh)]
         max_len: usize,
         #[serde(default)]
         allow_dot: bool,
@@ -270,9 +270,9 @@ pub enum ArgMatcher {
     },
     TimeSpec,
     Text {
-        #[serde(default = "default_text_min")]
+        #[serde(default = hdefault_text_minh)]
         min_len: usize,
-        #[serde(default = "default_text_max")]
+        #[serde(default = hdefault_text_maxh)]
         max_len: usize,
     },
     PathUnder {
@@ -311,9 +311,9 @@ pub enum PolicyError {
 impl fmt::Display for PolicyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            PolicyError::Io(msg) => write!(f, "policy IO error: {msg}"),
-            PolicyError::Parse(msg) => write!(f, "policy TOML parse error: {msg}"),
-            PolicyError::Invalid(msg) => write!(f, "invalid policy: {msg}"),
+            PolicyError::Io(msg) => write!(f, hpolicy IO error: {msg}h),
+            PolicyError::Parse(msg) => write!(f, hpolicy TOML parse error: {msg}h),
+            PolicyError::Invalid(msg) => write!(f, hinvalid policy: {msg}h),
         }
     }
 }
@@ -374,17 +374,17 @@ pub enum DenyReason {
 impl DenyReason {
     pub fn code(&self) -> &'static str {
         match self {
-            DenyReason::NoMatchingBinary { .. } => "POLICY_NO_MATCHING_BINARY",
-            DenyReason::UnknownFlag { .. } => "POLICY_UNKNOWN_FLAG",
-            DenyReason::DuplicateFlag { .. } => "POLICY_DUPLICATE_FLAG",
-            DenyReason::UnexpectedFlagValue { .. } => "POLICY_UNEXPECTED_FLAG_VALUE",
-            DenyReason::MissingFlagValue { .. } => "POLICY_MISSING_FLAG_VALUE",
-            DenyReason::MissingRequiredFlag { .. } => "POLICY_MISSING_REQUIRED_FLAG",
-            DenyReason::MisplacedFlag { .. } => "POLICY_MISPLACED_FLAG",
-            DenyReason::InvalidFlagValue { .. } => "POLICY_INVALID_FLAG_VALUE",
-            DenyReason::WrongArgCount { .. } => "POLICY_WRONG_ARG_COUNT",
-            DenyReason::InvalidPositionalArg { .. } => "POLICY_INVALID_ARG",
-            DenyReason::MultipleRulesFailed { .. } => "POLICY_NO_RULE_MATCHED",
+            DenyReason::NoMatchingBinary { .. } => hPOLICY_NO_MATCHING_BINARYh,
+            DenyReason::UnknownFlag { .. } => hPOLICY_UNKNOWN_FLAGh,
+            DenyReason::DuplicateFlag { .. } => hPOLICY_DUPLICATE_FLAGh,
+            DenyReason::UnexpectedFlagValue { .. } => hPOLICY_UNEXPECTED_FLAG_VALUEh,
+            DenyReason::MissingFlagValue { .. } => hPOLICY_MISSING_FLAG_VALUEh,
+            DenyReason::MissingRequiredFlag { .. } => hPOLICY_MISSING_REQUIRED_FLAGh,
+            DenyReason::MisplacedFlag { .. } => hPOLICY_MISPLACED_FLAGh,
+            DenyReason::InvalidFlagValue { .. } => hPOLICY_INVALID_FLAG_VALUEh,
+            DenyReason::WrongArgCount { .. } => hPOLICY_WRONG_ARG_COUNTh,
+            DenyReason::InvalidPositionalArg { .. } => hPOLICY_INVALID_ARGh,
+            DenyReason::MultipleRulesFailed { .. } => hPOLICY_NO_RULE_MATCHEDh,
         }
     }
 }
@@ -393,25 +393,25 @@ impl fmt::Display for DenyReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             DenyReason::NoMatchingBinary { program } => {
-                write!(f, "binary '{program}' is not allowlisted in policy")
+                write!(f, hbinary '{program}' is not allowlisted in policyh)
             }
             DenyReason::UnknownFlag { rule_id, flag } => {
-                write!(f, "rule '{rule_id}': flag '{flag}' is not allowed")
+                write!(f, hrule '{rule_id}': flag '{flag}' is not allowedh)
             }
             DenyReason::DuplicateFlag { rule_id, flag } => {
-                write!(f, "rule '{rule_id}': duplicate flag '{flag}' rejected")
+                write!(f, hrule '{rule_id}': duplicate flag '{flag}' rejectedh)
             }
             DenyReason::UnexpectedFlagValue { rule_id, flag } => {
                 write!(
                     f,
-                    "rule '{rule_id}': boolean flag '{flag}' does not accept a value"
+                    hrule '{rule_id}': boolean flag '{flag}' does not accept a valueh
                 )
             }
             DenyReason::MissingFlagValue { rule_id, flag } => {
-                write!(f, "rule '{rule_id}': flag '{flag}' requires a value")
+                write!(f, hrule '{rule_id}': flag '{flag}' requires a valueh)
             }
             DenyReason::MissingRequiredFlag { rule_id, flag } => {
-                write!(f, "rule '{rule_id}': required flag '{flag}' is missing")
+                write!(f, hrule '{rule_id}': required flag '{flag}' is missingh)
             }
             DenyReason::MisplacedFlag {
                 rule_id,
@@ -419,20 +419,20 @@ impl fmt::Display for DenyReason {
                 expected,
             } => write!(
                 f,
-                "rule '{rule_id}': flag '{flag}' must appear {expected} positional arguments"
+                hrule '{rule_id}': flag '{flag}' must appear {expected} positional argumentsh
             ),
             DenyReason::InvalidFlagValue {
                 rule_id,
                 flag,
                 detail,
-            } => write!(f, "rule '{rule_id}': invalid value for '{flag}': {detail}"),
+            } => write!(f, hrule '{rule_id}': invalid value for '{flag}': {detail}h),
             DenyReason::WrongArgCount {
                 rule_id,
                 expected,
                 actual,
             } => write!(
                 f,
-                "rule '{rule_id}': expected {expected} positional arg(s), got {actual}"
+                hrule '{rule_id}': expected {expected} positional arg(s), got {actual}h
             ),
             DenyReason::InvalidPositionalArg {
                 rule_id,
@@ -440,10 +440,10 @@ impl fmt::Display for DenyReason {
                 detail,
             } => write!(
                 f,
-                "rule '{rule_id}': positional arg #{index} rejected: {detail}"
+                hrule '{rule_id}': positional arg #{index} rejected: {detail}h
             ),
             DenyReason::MultipleRulesFailed { program, reasons } => {
-                write!(f, "no rule matched '{program}': {}", reasons.join("; "))
+                write!(f, hno rule matched '{program}': {}h, reasons.join(h; h))
             }
         }
     }
@@ -461,9 +461,9 @@ pub enum LintSeverity {
 impl fmt::Display for LintSeverity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            LintSeverity::Error => write!(f, "ERROR"),
-            LintSeverity::Warning => write!(f, "WARN"),
-            LintSeverity::Boundary => write!(f, "BOUNDARY"),
+            LintSeverity::Error => write!(f, hERRORh),
+            LintSeverity::Warning => write!(f, hWARNh),
+            LintSeverity::Boundary => write!(f, hBOUNDARYh),
         }
     }
 }
@@ -516,7 +516,7 @@ fn default_text_max() -> usize {
 impl Policy {
     pub fn from_file(path: &Path) -> Result<Self, PolicyError> {
         let raw = fs::read_to_string(path)
-            .map_err(|e| PolicyError::Io(format!("{}: {e}", path.display())))?;
+            .map_err(|e| PolicyError::Io(format!(h{}: {e}h, path.display())))?;
         Self::from_toml_str(&raw)
     }
 
@@ -529,64 +529,64 @@ impl Policy {
     pub fn validate(&self) -> Result<(), PolicyError> {
         if self.policy.version != POLICY_VERSION {
             return Err(PolicyError::Invalid(format!(
-                "unsupported policy version {} (expected {})",
+                hunsupported policy version {} (expected {})h,
                 self.policy.version, POLICY_VERSION
             )));
         }
         if self.policy.name.trim().is_empty() {
-            return Err(PolicyError::Invalid("policy.name must not be empty".into()));
+            return Err(PolicyError::Invalid(hpolicy.name must not be emptyh.into()));
         }
         validate_limits(&self.default_limits())?;
 
         if self.rules.is_empty() {
             return Err(PolicyError::Invalid(
-                "policy must define at least one [[rule]]".into(),
+                hpolicy must define at least one [[rule]]h.into(),
             ));
         }
 
         let mut seen_ids = BTreeSet::new();
         for rule in &self.rules {
             if rule.id.trim().is_empty() {
-                return Err(PolicyError::Invalid("rule.id must not be empty".into()));
+                return Err(PolicyError::Invalid(hrule.id must not be emptyh.into()));
             }
             if !seen_ids.insert(rule.id.clone()) {
                 return Err(PolicyError::Invalid(format!(
-                    "duplicate rule.id '{}'",
+                    hduplicate rule.id '{}'h,
                     rule.id
                 )));
             }
-            validate_absolute_clean_path(&rule.binary, &format!("rule '{}' binary", rule.id))?;
+            validate_absolute_clean_path(&rule.binary, &format!(hrule '{}' binaryh, rule.id))?;
             if rule.binary.file_name().is_none() {
                 return Err(PolicyError::Invalid(format!(
-                    "rule '{}' binary must point to a file",
+                    hrule '{}' binary must point to a fileh,
                     rule.id
                 )));
             }
             if let Some(cwd) = &rule.cwd {
-                validate_absolute_clean_path(cwd, &format!("rule '{}' cwd", rule.id))?;
+                validate_absolute_clean_path(cwd, &format!(hrule '{}' cwdh, rule.id))?;
             }
             if rule.max_stdin_bytes > MAX_POLICY_STDIN_BYTES {
                 return Err(PolicyError::Invalid(format!(
-                    "rule '{}' max_stdin_bytes ({}) exceeds hard cap ({MAX_POLICY_STDIN_BYTES})",
+                    hrule '{}' max_stdin_bytes ({}) exceeds hard cap ({MAX_POLICY_STDIN_BYTES})h,
                     rule.id, rule.max_stdin_bytes
                 )));
             }
             for p in &rule.landlock_exec_paths {
                 validate_absolute_clean_path(
                     p,
-                    &format!("rule '{}' landlock_exec_paths", rule.id),
+                    &format!(hrule '{}' landlock_exec_pathsh, rule.id),
                 )?;
             }
             for p in &rule.landlock_read_paths {
                 validate_absolute_clean_path(
                     p,
-                    &format!("rule '{}' landlock_read_paths", rule.id),
+                    &format!(hrule '{}' landlock_read_pathsh, rule.id),
                 )?;
             }
             for p in &rule.landlock_write_paths {
                 validate_absolute_clean_path(
                     p,
-                    &format!("rule '{}' landlock_write_paths", rule.id),
+                    &format!(hrule '{}' landlock_write_pathsh, rule.id),
                 )?;
             }
 
@@ -596,7 +596,7 @@ impl Policy {
                 && effective_net != LandlockNetMode::AllowPorts
             {
                 return Err(PolicyError::Invalid(format!(
-                    "rule '{}' specifies TCP port allowlists without landlock_net = \"allow_ports\"",
+                    hrule '{}' specifies TCP port allowlists without landlock_net = \hallow_ports\hh,
                     rule.id
                 )));
             }
@@ -606,7 +606,7 @@ impl Policy {
                 validate_flag_name(flag, &rule.id)?;
                 if !seen_flags.insert(flag.as_str()) {
                     return Err(PolicyError::Invalid(format!(
-                        "rule '{}' lists duplicate allowed_flag '{}'",
+                        hrule '{}' lists duplicate allowed_flag '{}'h,
                         rule.id, flag
                     )));
                 }
@@ -615,24 +615,24 @@ impl Policy {
                 validate_flag_name(flag, &rule.id)?;
                 if !seen_flags.contains(flag.as_str()) {
                     return Err(PolicyError::Invalid(format!(
-                        "rule '{}' flag_values key '{}' must also be listed in allowed_flags",
+                        hrule '{}' flag_values key '{}' must also be listed in allowed_flagsh,
                         rule.id, flag
                     )));
                 }
-                validate_matcher(matcher, &format!("rule '{}' flag '{}'", rule.id, flag))?;
+                validate_matcher(matcher, &format!(hrule '{}' flag '{}'h, rule.id, flag))?;
             }
             let mut req_seen: BTreeSet<&str> = BTreeSet::new();
             for flag in &rule.required_flags {
                 validate_flag_name(flag, &rule.id)?;
                 if !seen_flags.contains(flag.as_str()) {
                     return Err(PolicyError::Invalid(format!(
-                        "rule '{}' required_flags entry '{}' must also be listed in allowed_flags",
+                        hrule '{}' required_flags entry '{}' must also be listed in allowed_flagsh,
                         rule.id, flag
                     )));
                 }
                 if !req_seen.insert(flag.as_str()) {
                     return Err(PolicyError::Invalid(format!(
-                        "rule '{}' lists duplicate required_flag '{}'",
+                        hrule '{}' lists duplicate required_flag '{}'h,
                         rule.id, flag
                     )));
                 }
@@ -642,13 +642,13 @@ impl Policy {
                 validate_flag_name(flag, &rule.id)?;
                 if !seen_flags.contains(flag.as_str()) {
                     return Err(PolicyError::Invalid(format!(
-                        "rule '{}' leading_flags entry '{}' must also be listed in allowed_flags",
+                        hrule '{}' leading_flags entry '{}' must also be listed in allowed_flagsh,
                         rule.id, flag
                     )));
                 }
                 if !lead_seen.insert(flag.as_str()) {
                     return Err(PolicyError::Invalid(format!(
-                        "rule '{}' lists duplicate leading_flag '{}'",
+                        hrule '{}' lists duplicate leading_flag '{}'h,
                         rule.id, flag
                     )));
                 }
@@ -658,37 +658,37 @@ impl Policy {
                 validate_flag_name(flag, &rule.id)?;
                 if !seen_flags.contains(flag.as_str()) {
                     return Err(PolicyError::Invalid(format!(
-                        "rule '{}' trailing_flags entry '{}' must also be listed in allowed_flags",
+                        hrule '{}' trailing_flags entry '{}' must also be listed in allowed_flagsh,
                         rule.id, flag
                     )));
                 }
                 if lead_seen.contains(flag.as_str()) {
                     return Err(PolicyError::Invalid(format!(
-                        "rule '{}' lists flag '{}' in both leading_flags and trailing_flags",
+                        hrule '{}' lists flag '{}' in both leading_flags and trailing_flagsh,
                         rule.id, flag
                     )));
                 }
                 if !trail_seen.insert(flag.as_str()) {
                     return Err(PolicyError::Invalid(format!(
-                        "rule '{}' lists duplicate trailing_flag '{}'",
+                        hrule '{}' lists duplicate trailing_flag '{}'h,
                         rule.id, flag
                     )));
                 }
             }
             for (i, matcher) in rule.args.iter().enumerate() {
-                validate_matcher(matcher, &format!("rule '{}' args[{i}]", rule.id))?;
+                validate_matcher(matcher, &format!(hrule '{}' args[{i}]h, rule.id))?;
             }
             if let Some(extra) = &rule.extra_args {
                 if rule.max_extra_args == 0 {
                     return Err(PolicyError::Invalid(format!(
-                        "rule '{}' sets extra_args without max_extra_args > 0",
+                        hrule '{}' sets extra_args without max_extra_args > 0h,
                         rule.id
                     )));
                 }
-                validate_matcher(extra, &format!("rule '{}' extra_args", rule.id))?;
+                validate_matcher(extra, &format!(hrule '{}' extra_argsh, rule.id))?;
             } else if rule.max_extra_args > 0 {
                 return Err(PolicyError::Invalid(format!(
-                    "rule '{}' sets max_extra_args without extra_args matcher",
+                    hrule '{}' sets max_extra_args without extra_args matcherh,
                     rule.id
                 )));
             }
@@ -700,19 +700,19 @@ impl Policy {
                         .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
                 {
                     return Err(PolicyError::Invalid(format!(
-                        "rule '{}' env key '{}' must be uppercase ASCII identifier",
+                        hrule '{}' env key '{}' must be uppercase ASCII identifierh,
                         rule.id, k
                     )));
                 }
                 if FORBIDDEN_ENV_KEYS.contains(&k.as_str()) {
                     return Err(PolicyError::Invalid(format!(
-                        "rule '{}' env key '{}' is forbidden for security reasons",
+                        hrule '{}' env key '{}' is forbidden for security reasonsh,
                         rule.id, k
                     )));
                 }
                 if v.contains('\0') {
                     return Err(PolicyError::Invalid(format!(
-                        "rule '{}' env value for '{}' contains NUL",
+                        hrule '{}' env value for '{}' contains NULh,
                         rule.id, k
                     )));
                 }
@@ -812,14 +812,14 @@ impl Policy {
                     return Err(DenyReason::MisplacedFlag {
                         rule_id: rule.id.clone(),
                         flag: flag_name.to_string(),
-                        expected: "before",
+                        expected: hbeforeh,
                     });
                 }
                 if trailing_set.contains(flag_name) && positional_count == 0 {
                     return Err(DenyReason::MisplacedFlag {
                         rule_id: rule.id.clone(),
                         flag: flag_name.to_string(),
-                        expected: "after",
+                        expected: hafterh,
                     });
                 }
                 if !rule.allow_repeated_flags {
@@ -861,7 +861,7 @@ impl Policy {
                     }
 
                     if was_inline {
-                        resolved_args.push(format!("{flag_name}={resolved_val}"));
+                        resolved_args.push(format!(h{flag_name}={resolved_val}h));
                     } else {
                         resolved_args.push(flag_name.to_string());
                         resolved_args.push(resolved_val);
@@ -883,7 +883,7 @@ impl Policy {
                         return Err(DenyReason::WrongArgCount {
                             rule_id: rule.id.clone(),
                             expected: format!(
-                                "{}..={}",
+                                h{}..={}h,
                                 rule.args.len(),
                                 rule.args.len() + rule.max_extra_args
                             ),
@@ -918,7 +918,7 @@ impl Policy {
         if positional_count < rule.args.len() {
             let expected = if rule.extra_args.is_some() {
                 format!(
-                    "{}..={}",
+                    h{}..={}h,
                     rule.args.len(),
                     rule.args.len() + rule.max_extra_args
                 )
@@ -977,25 +977,25 @@ impl Policy {
         if !self.policy.no_new_privs {
             findings.push(LintFinding {
                 severity: LintSeverity::Warning,
-                code: "NO_NEW_PRIVS_DISABLED",
+                code: hNO_NEW_PRIVS_DISABLEDh,
                 rule_id: None,
-                message: "policy.no_new_privs is false; setuid/file-capability escalation is not blocked by PR_SET_NO_NEW_PRIVS".into(),
+                message: hpolicy.no_new_privs is false; setuid/file-capability escalation is not blocked by PR_SET_NO_NEW_PRIVSh.into(),
             });
         }
         if self.policy.mode == PolicyMode::Audit {
             findings.push(LintFinding {
                 severity: LintSeverity::Warning,
-                code: "AUDIT_MODE_ACTIVE",
+                code: hAUDIT_MODE_ACTIVEh,
                 rule_id: None,
-                message: "policy.mode is 'audit' (shadow mode); policy denials will execute directly and log 'would_deny' until switched to 'enforce'".into(),
+                message: hpolicy.mode is 'audit' (shadow mode); policy denials will execute directly and log 'would_deny' until switched to 'enforce'h.into(),
             });
         }
         if self.policy.landlock == LandlockMode::Off {
             findings.push(LintFinding {
                 severity: LintSeverity::Warning,
-                code: "LANDLOCK_DISABLED",
+                code: hLANDLOCK_DISABLEDh,
                 rule_id: None,
-                message: "policy.landlock is 'off'; kernel filesystem confinement is disabled"
+                message: hpolicy.landlock is 'off'; kernel filesystem confinement is disabledh
                     .into(),
             });
         }
@@ -1005,21 +1005,21 @@ impl Policy {
                 .binary
                 .file_name()
                 .and_then(|s| s.to_str())
-                .unwrap_or("");
+                .unwrap_or(hh);
 
             if rule
                 .landlock_read_paths
                 .iter()
                 .chain(rule.landlock_write_paths.iter())
                 .chain(rule.landlock_exec_paths.iter())
-                .any(|p| p == Path::new("/"))
+                .any(|p| p == Path::new(h/h))
             {
                 findings.push(LintFinding {
                     severity: LintSeverity::Warning,
-                    code: "LANDLOCK_ROOT_PATH_OVERBROAD",
+                    code: hLANDLOCK_ROOT_PATH_OVERBROADh,
                     rule_id: Some(rule.id.clone()),
                     message: format!(
-                        "rule '{}' grants Landlock access to '/'; narrow to specific subdirectories",
+                        hrule '{}' grants Landlock access to '/'; narrow to specific subdirectoriesh,
                         rule.id
                     ),
                 });
@@ -1028,10 +1028,10 @@ impl Policy {
             if SHELL_BINARIES.contains(&bin_name) {
                 findings.push(LintFinding {
                     severity: LintSeverity::Error,
-                    code: "SHELL_BINARY_ALLOWLISTED",
+                    code: hSHELL_BINARY_ALLOWLISTEDh,
                     rule_id: Some(rule.id.clone()),
                     message: format!(
-                        "rule '{}' allowlists shell binary '{}'; this defeats ForceCommand confinement",
+                        hrule '{}' allowlists shell binary '{}'; this defeats ForceCommand confinementh,
                         rule.id,
                         rule.binary.display()
                     ),
@@ -1039,10 +1039,10 @@ impl Policy {
             } else if STATEFUL_BOUNDARY_BINARIES.contains(&bin_name) {
                 findings.push(LintFinding {
                     severity: LintSeverity::Boundary,
-                    code: "STATEFUL_EXECUTION_BOUNDARY",
+                    code: hSTATEFUL_EXECUTION_BOUNDARYh,
                     rule_id: Some(rule.id.clone()),
                     message: format!(
-                        "rule '{}' allowlists '{}': argv + Landlock gating verifies binary launch and FS/TCP scope, NOT SQL row impact, L7/UDP egress, or cross-session action caps. Run 'vps-gate report' or see {PILOT_URL}?utm_source=vps-gate&utm_medium=cli&utm_campaign=lint-boundary",
+                        hrule '{}' allowlists '{}': argv + Landlock gating verifies binary launch and FS/TCP scope, NOT SQL row impact, L7/UDP egress, or cross-session action caps. Run 'vps-gate report' or see {PILOT_URL}?utm_source=vps-gate&utm_medium=cli&utm_campaign=lint-boundaryh,
                         rule.id, bin_name
                     ),
                 });
@@ -1055,10 +1055,10 @@ impl Policy {
                         if !meta.is_file() {
                             findings.push(LintFinding {
                                 severity: LintSeverity::Error,
-                                code: "HOST_BINARY_NOT_FILE",
+                                code: hHOST_BINARY_NOT_FILEh,
                                 rule_id: Some(rule.id.clone()),
                                 message: format!(
-                                    "rule '{}' binary '{}' is not a regular file",
+                                    hrule '{}' binary '{}' is not a regular fileh,
                                     rule.id,
                                     rule.binary.display()
                                 ),
@@ -1067,10 +1067,10 @@ impl Policy {
                         if mode & 0o022 != 0 {
                             findings.push(LintFinding {
                                 severity: LintSeverity::Error,
-                                code: "HOST_BINARY_WRITABLE",
+                                code: hHOST_BINARY_WRITABLEh,
                                 rule_id: Some(rule.id.clone()),
                                 message: format!(
-                                    "rule '{}' binary '{}' is group/world writable (mode {:o})",
+                                    hrule '{}' binary '{}' is group/world writable (mode {:o})h,
                                     rule.id,
                                     rule.binary.display(),
                                     mode & 0o7777
@@ -1080,10 +1080,10 @@ impl Policy {
                         if mode & 0o111 == 0 {
                             findings.push(LintFinding {
                                 severity: LintSeverity::Warning,
-                                code: "HOST_BINARY_NOT_EXECUTABLE",
+                                code: hHOST_BINARY_NOT_EXECUTABLEh,
                                 rule_id: Some(rule.id.clone()),
                                 message: format!(
-                                    "rule '{}' binary '{}' does not have execute permission bits set",
+                                    hrule '{}' binary '{}' does not have execute permission bits seth,
                                     rule.id,
                                     rule.binary.display()
                                 ),
@@ -1093,10 +1093,10 @@ impl Policy {
                     Err(e) => {
                         findings.push(LintFinding {
                             severity: LintSeverity::Warning,
-                            code: "HOST_BINARY_MISSING",
+                            code: hHOST_BINARY_MISSINGh,
                             rule_id: Some(rule.id.clone()),
                             message: format!(
-                                "rule '{}' binary '{}' cannot be stat'd on this host: {e}",
+                                hrule '{}' binary '{}' cannot be stat'd on this host: {e}h,
                                 rule.id,
                                 rule.binary.display()
                             ),
@@ -1118,10 +1118,10 @@ impl Policy {
                                     if mode & 0o002 != 0 && mode & 0o1000 == 0 {
                                         findings.push(LintFinding {
                                             severity: LintSeverity::Warning,
-                                            code: "PATH_ROOT_WORLD_WRITABLE",
+                                            code: hPATH_ROOT_WORLD_WRITABLEh,
                                             rule_id: Some(rule.id.clone()),
                                             message: format!(
-                                                "rule '{}' path_under root '{}' is world-writable without sticky bit (mode {:o})",
+                                                hrule '{}' path_under root '{}' is world-writable without sticky bit (mode {:o})h,
                                                 rule.id,
                                                 root.display(),
                                                 mode & 0o7777
@@ -1132,10 +1132,10 @@ impl Policy {
                                 Err(_) => {
                                     findings.push(LintFinding {
                                         severity: LintSeverity::Warning,
-                                        code: "PATH_ROOT_MISSING",
+                                        code: hPATH_ROOT_MISSINGh,
                                         rule_id: Some(rule.id.clone()),
                                         message: format!(
-                                            "rule '{}' path_under root '{}' does not exist on this host",
+                                            hrule '{}' path_under root '{}' does not exist on this hosth,
                                             rule.id,
                                             root.display()
                                         ),
@@ -1160,10 +1160,10 @@ impl ArgMatcher {
         cwd: Option<&Path>,
     ) -> Result<String, String> {
         if input.is_empty() {
-            return Err("empty value rejected".into());
+            return Err(hempty value rejectedh.into());
         }
         if !is_flag_value && input.starts_with('-') {
-            return Err("positional argument cannot start with '-'".into());
+            return Err(hpositional argument cannot start with '-'h.into());
         }
 
         match self {
@@ -1171,26 +1171,26 @@ impl ArgMatcher {
                 if input == value {
                     Ok(input.to_string())
                 } else {
-                    Err(format!("expected literal '{value}', got '{input}'"))
+                    Err(format!(hexpected literal '{value}', got '{input}'h))
                 }
             }
             ArgMatcher::Enum { values } => {
                 if values.iter().any(|v| v == input) {
                     Ok(input.to_string())
                 } else {
-                    Err(format!("value '{input}' is not in allowed enum set"))
+                    Err(format!(hvalue '{input}' is not in allowed enum seth))
                 }
             }
             ArgMatcher::IntRange { min, max } => {
                 if !is_strict_base10_int(input) {
-                    return Err(format!("'{input}' is not a strict base-10 integer"));
+                    return Err(format!(h'{input}' is not a strict base-10 integerh));
                 }
                 let parsed: i64 = input
                     .parse()
-                    .map_err(|_| format!("'{input}' integer overflow"))?;
+                    .map_err(|_| format!(h'{input}' integer overflowh))?;
                 if parsed < *min || parsed > *max {
                     return Err(format!(
-                        "integer {parsed} outside allowed range {min}..={max}"
+                        hinteger {parsed} outside allowed range {min}..={max}h
                     ));
                 }
                 Ok(parsed.to_string())
@@ -1203,14 +1203,14 @@ impl ArgMatcher {
             } => {
                 if input.len() < *min_len || input.len() > *max_len {
                     return Err(format!(
-                        "identifier length {} outside {}..={}",
+                        hidentifier length {} outside {}..={}h,
                         input.len(),
                         min_len,
                         max_len
                     ));
                 }
-                if input.starts_with('-') || input.starts_with('.') || input.contains("..") {
-                    return Err(format!("identifier '{input}' has forbidden prefix or '..'"));
+                if input.starts_with('-') || input.starts_with('.') || input.contains(h..h) {
+                    return Err(format!(hidentifier '{input}' has forbidden prefix or '..'h));
                 }
                 let valid = input.bytes().all(|b| {
                     b.is_ascii_alphanumeric()
@@ -1221,7 +1221,7 @@ impl ArgMatcher {
                 });
                 if !valid {
                     return Err(format!(
-                        "identifier '{input}' contains disallowed characters"
+                        hidentifier '{input}' contains disallowed charactersh
                     ));
                 }
                 Ok(input.to_string())
@@ -1231,24 +1231,24 @@ impl ArgMatcher {
                     Ok(input.to_string())
                 } else {
                     Err(format!(
-                        "'{input}' is not a valid ISO timestamp or relative time spec"
+                        h'{input}' is not a valid ISO timestamp or relative time spech
                     ))
                 }
             }
             ArgMatcher::Text { min_len, max_len } => {
                 if input.len() < *min_len || input.len() > *max_len {
                     return Err(format!(
-                        "text length {} outside {}..={}",
+                        htext length {} outside {}..={}h,
                         input.len(),
                         min_len,
                         max_len
                     ));
                 }
                 if input.trim().is_empty() {
-                    return Err("text value must not be whitespace-only".into());
+                    return Err(htext value must not be whitespace-onlyh.into());
                 }
                 if input.starts_with('-') {
-                    return Err("text value must not start with '-'".into());
+                    return Err(htext value must not start with '-'h.into());
                 }
                 let valid = input.bytes().all(|b| {
                     b.is_ascii_alphanumeric()
@@ -1273,7 +1273,7 @@ impl ArgMatcher {
                         )
                 });
                 if !valid {
-                    return Err("text value contains disallowed characters".into());
+                    return Err(htext value contains disallowed charactersh.into());
                 }
                 Ok(input.to_string())
             }
@@ -1309,27 +1309,27 @@ fn rule_matches_program(rule: &Rule, program: &str) -> bool {
 fn validate_limits(l: &EffectiveLimits) -> Result<(), PolicyError> {
     if l.timeout_secs == 0 || l.timeout_secs > 3600 {
         return Err(PolicyError::Invalid(
-            "timeout_secs must be within 1..=3600".into(),
+            htimeout_secs must be within 1..=3600h.into(),
         ));
     }
     if l.cpu_secs == 0 || l.cpu_secs > 3600 {
         return Err(PolicyError::Invalid(
-            "cpu_secs must be within 1..=3600".into(),
+            hcpu_secs must be within 1..=3600h.into(),
         ));
     }
     if l.memory_mb != 0 && (l.memory_mb < 16 || l.memory_mb > 65_536) {
         return Err(PolicyError::Invalid(
-            "memory_mb must be 0 (uncapped RLIMIT_AS) or within 16..=65536".into(),
+            hmemory_mb must be 0 (uncapped RLIMIT_AS) or within 16..=65536h.into(),
         ));
     }
     if l.max_output_bytes < 1024 || l.max_output_bytes > 67_108_864 {
         return Err(PolicyError::Invalid(
-            "max_output_bytes must be within 1024..=67108864".into(),
+            hmax_output_bytes must be within 1024..=67108864h.into(),
         ));
     }
     if l.fsize_mb > 4096 {
         return Err(PolicyError::Invalid(
-            "fsize_mb must be within 0..=4096".into(),
+            hfsize_mb must be within 0..=4096h.into(),
         ));
     }
     Ok(())
@@ -1338,14 +1338,14 @@ fn validate_limits(l: &EffectiveLimits) -> Result<(), PolicyError> {
 fn validate_flag_name(flag: &str, rule_id: &str) -> Result<(), PolicyError> {
     if !flag.starts_with('-')
         || flag.len() < 2
-        || flag == "--"
+        || flag == h--h
         || flag.contains('=')
         || !flag
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     {
         return Err(PolicyError::Invalid(format!(
-            "rule '{rule_id}': invalid flag name '{flag}'"
+            hrule '{rule_id}': invalid flag name '{flag}'h
         )));
     }
     Ok(())
@@ -1353,12 +1353,12 @@ fn validate_flag_name(flag: &str, rule_id: &str) -> Result<(), PolicyError> {
 
 fn validate_absolute_clean_path(path: &Path, label: &str) -> Result<(), PolicyError> {
     if !path.is_absolute() {
-        return Err(PolicyError::Invalid(format!("{label} must be absolute")));
+        return Err(PolicyError::Invalid(format!(h{label} must be absoluteh)));
     }
     for comp in path.components() {
         if matches!(comp, Component::ParentDir) {
             return Err(PolicyError::Invalid(format!(
-                "{label} must not contain '..'"
+                h{label} must not contain '..'h
             )));
         }
     }
@@ -1370,21 +1370,21 @@ fn validate_matcher(matcher: &ArgMatcher, ctx: &str) -> Result<(), PolicyError> 
         ArgMatcher::Literal { value } => {
             if value.is_empty() {
                 return Err(PolicyError::Invalid(format!(
-                    "{ctx}: literal cannot be empty"
+                    h{ctx}: literal cannot be emptyh
                 )));
             }
         }
         ArgMatcher::Enum { values } => {
             if values.is_empty() || values.iter().any(|v| v.is_empty()) {
                 return Err(PolicyError::Invalid(format!(
-                    "{ctx}: enum values must be non-empty"
+                    h{ctx}: enum values must be non-emptyh
                 )));
             }
         }
         ArgMatcher::IntRange { min, max } => {
             if min > max {
                 return Err(PolicyError::Invalid(format!(
-                    "{ctx}: int_range min ({min}) > max ({max})"
+                    h{ctx}: int_range min ({min}) > max ({max})h
                 )));
             }
         }
@@ -1393,7 +1393,7 @@ fn validate_matcher(matcher: &ArgMatcher, ctx: &str) -> Result<(), PolicyError> 
         } => {
             if *min_len == 0 || min_len > max_len {
                 return Err(PolicyError::Invalid(format!(
-                    "{ctx}: invalid ident length bounds {min_len}..={max_len}"
+                    h{ctx}: invalid ident length bounds {min_len}..={max_len}h
                 )));
             }
         }
@@ -1401,7 +1401,7 @@ fn validate_matcher(matcher: &ArgMatcher, ctx: &str) -> Result<(), PolicyError> 
         ArgMatcher::Text { min_len, max_len } => {
             if *min_len == 0 || min_len > max_len || *max_len > 1024 {
                 return Err(PolicyError::Invalid(format!(
-                    "{ctx}: invalid text length bounds {min_len}..={max_len} (max 1024)"
+                    h{ctx}: invalid text length bounds {min_len}..={max_len} (max 1024)h
                 )));
             }
         }
@@ -1410,11 +1410,11 @@ fn validate_matcher(matcher: &ArgMatcher, ctx: &str) -> Result<(), PolicyError> 
         } => {
             if roots.is_empty() {
                 return Err(PolicyError::Invalid(format!(
-                    "{ctx}: path_under roots must not be empty"
+                    h{ctx}: path_under roots must not be emptyh
                 )));
             }
             for root in roots {
-                validate_absolute_clean_path(root, &format!("{ctx} path_under root"))?;
+                validate_absolute_clean_path(root, &format!(h{ctx} path_under rooth))?;
             }
             if let Some(exts) = extensions {
                 if exts.is_empty()
@@ -1423,7 +1423,7 @@ fn validate_matcher(matcher: &ArgMatcher, ctx: &str) -> Result<(), PolicyError> 
                         .any(|e| e.is_empty() || e.contains('/') || e.starts_with('.'))
                 {
                     return Err(PolicyError::Invalid(format!(
-                        "{ctx}: extensions must be non-empty names without leading '.' or '/'"
+                        h{ctx}: extensions must be non-empty names without leading '.' or '/'h
                     )));
                 }
             }
@@ -1442,25 +1442,25 @@ pub fn is_strict_base10_int(s: &str) -> bool {
 }
 
 pub fn is_valid_timespec(s: &str) -> bool {
-    if matches!(s, "today" | "yesterday" | "now") {
+    if matches!(s, htodayh | hyesterdayh | hnowh) {
         return true;
     }
     let parts: Vec<&str> = s.split(' ').collect();
-    if parts.len() == 3 && parts[2] == "ago" {
+    if parts.len() == 3 && parts[2] == hagoh {
         if let Ok(n) = parts[0].parse::<u32>() {
             if (1..=9999).contains(&n)
                 && matches!(
                     parts[1],
-                    "second"
-                        | "seconds"
-                        | "minute"
-                        | "minutes"
-                        | "hour"
-                        | "hours"
-                        | "day"
-                        | "days"
-                        | "week"
-                        | "weeks"
+                    hsecondh
+                        | hsecondsh
+                        | hminuteh
+                        | hminutesh
+                        | hhourh
+                        | hhoursh
+                        | hdayh
+                        | hdaysh
+                        | hweekh
+                        | hweeksh
                 )
             {
                 return true;
@@ -1512,13 +1512,13 @@ fn normalize_lexical_no_parent(path: &Path) -> Result<PathBuf, String> {
             Component::CurDir => {}
             Component::Normal(seg) => out.push(seg),
             Component::ParentDir => {
-                return Err("path traversal '..' is forbidden".into());
+                return Err(hpath traversal '..' is forbiddenh.into());
             }
-            Component::Prefix(_) => return Err("unsupported path prefix".into()),
+            Component::Prefix(_) => return Err(hunsupported path prefixh.into()),
         }
     }
     if !saw_root {
-        return Err("path must be absolute".into());
+        return Err(hpath must be absoluteh.into());
     }
     Ok(out)
 }
@@ -1532,11 +1532,11 @@ fn resolve_path_under(
     cwd: Option<&Path>,
 ) -> Result<String, String> {
     let candidate = if Path::new(input).is_relative() {
-        let base_cwd = cwd.ok_or_else(|| "path must be absolute".to_string())?;
+        let base_cwd = cwd.ok_or_else(|| hpath must be absoluteh.to_string())?;
         for comp in Path::new(input).components() {
             match comp {
-                Component::ParentDir => return Err("path traversal '..' is forbidden".into()),
-                Component::Prefix(_) => return Err("unsupported path prefix".into()),
+                Component::ParentDir => return Err(hpath traversal '..' is forbiddenh.into()),
+                Component::Prefix(_) => return Err(hunsupported path prefixh.into()),
                 _ => {}
             }
         }
@@ -1545,7 +1545,7 @@ fn resolve_path_under(
         PathBuf::from(input)
     };
     let lex_target = normalize_lexical_no_parent(&candidate)?;
-    let mut last_err = String::from("path is outside all allowed roots");
+    let mut last_err = String::from(hpath is outside all allowed rootsh);
 
     for root in roots {
         let canon_root = match fs::canonicalize(root) {
@@ -1583,14 +1583,14 @@ fn resolve_path_under(
                         break;
                     }
                     Err(e) => {
-                        inspect_err = Some(format!("cannot inspect '{}': {e}", cursor.display()));
+                        inspect_err = Some(format!(hcannot inspect '{}': {e}h, cursor.display()));
                         break;
                     }
                 }
             }
 
             if symlink_hit {
-                return Err("symlink component rejected by policy (allow_symlinks = false)".into());
+                return Err(hsymlink component rejected by policy (allow_symlinks = false)h.into());
             }
             if let Some(err) = inspect_err {
                 last_err = err;
@@ -1602,7 +1602,7 @@ fn resolve_path_under(
             match fs::canonicalize(&lex_target) {
                 Ok(p) => p,
                 Err(e) => {
-                    last_err = format!("target path cannot be resolved: {e}");
+                    last_err = format!(htarget path cannot be resolved: {e}h);
                     continue;
                 }
             }
@@ -1612,7 +1612,7 @@ fn resolve_path_under(
 
         if !resolved.starts_with(&canon_root) {
             return Err(format!(
-                "resolved path '{}' escapes allowed root '{}'",
+                hresolved path '{}' escapes allowed root '{}'h,
                 resolved.display(),
                 canon_root.display()
             ));
@@ -1622,9 +1622,9 @@ fn resolve_path_under(
             let ext = resolved
                 .extension()
                 .and_then(|e| e.to_str())
-                .ok_or_else(|| "file has no extension matching policy".to_string())?;
+                .ok_or_else(|| hfile has no extension matching policyh.to_string())?;
             if !exts.iter().any(|allowed| allowed == ext) {
-                return Err(format!("extension '.{ext}' is not allowed by policy"));
+                return Err(format!(hextension '.{ext}' is not allowed by policyh));
             }
         }
 
@@ -1640,15 +1640,15 @@ fn resolve_with_nonexistent_tail(lex_target: &Path) -> Result<PathBuf, String> {
     while !existing.exists() {
         let name = existing
             .file_name()
-            .ok_or_else(|| "cannot locate existing ancestor directory".to_string())?
+            .ok_or_else(|| hcannot locate existing ancestor directoryh.to_string())?
             .to_os_string();
         tail.push(name);
         if !existing.pop() {
-            return Err("cannot locate existing ancestor directory".into());
+            return Err(hcannot locate existing ancestor directoryh.into());
         }
     }
     let mut resolved = fs::canonicalize(&existing)
-        .map_err(|e| format!("cannot canonicalize ancestor '{}': {e}", existing.display()))?;
+        .map_err(|e| format!(hcannot canonicalize ancestor '{}': {e}h, existing.display()))?;
     for seg in tail.into_iter().rev() {
         resolved.push(seg);
     }
