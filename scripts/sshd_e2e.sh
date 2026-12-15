@@ -11,6 +11,7 @@ if [[ ! -x "$BIN" ]]; then
   echo "error: binary not executable: $BIN" >&2
   exit 1
 fi
+BIN="$(readlink -f "$BIN")"
 
 mkdir -p "$WORK/logs" "$WORK/secret"
 printf '2026-12-15 INFO service started\n2026-12-15 INFO health ok\n' > "$WORK/logs/app.log"

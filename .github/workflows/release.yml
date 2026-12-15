@@ -15,18 +15,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install musl-tools and openssh-server
+      - name: Install musl-tools, openssh-server, and nftables
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq musl-tools gcc-aarch64-linux-gnu openssh-server
+          sudo apt-get install -y -qq musl-tools gcc-aarch64-linux-gnu openssh-server nftables
 
       - name: Install Rust toolchain + static musl targets
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-musl, aarch64-unknown-linux-musl
 
-      - name: Verify full test suite before releasing
+      - name: Verify full test suite & scripts before releasing
         run: |
+          bash -n scripts/*.sh bench/*.sh
+          ./scripts/harden_workbench_host.sh --dry-run >/dev/null
           cargo test --locked
           cargo test --locked --target x86_64-unknown-linux-musl
 
@@ -43,6 +45,10 @@ jobs:
 
           ./scripts/sshd_e2e.sh "dist/vps-gate-${TAG}-x86_64-unknown-linux-musl"
           ./bench/escape_demo.sh "dist/vps-gate-${TAG}-x86_64-unknown-linux-musl"
+          sudo ./scripts/dogfood_nonroot.sh "dist/vps-gate-${TAG}-x86_64-unknown-linux-musl"
+          sudo ./scripts/vet_live_nonroot_sshd.sh "dist/vps-gate-${TAG}-x86_64-unknown-linux-musl"
+          sudo ./scripts/validate_harden_script.sh
+          sudo ./scripts/qualify_workbench_e2e.sh "dist/vps-gate-${TAG}-x86_64-unknown-linux-musl"
 
           (cd dist && sha256sum vps-gate-* > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt

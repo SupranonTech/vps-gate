@@ -26,6 +26,11 @@ jobs:
       - name: Clippy (-D warnings)
         run: cargo clippy --locked --all-targets -- -D warnings
 
+      - name: Lint shell scripts and host hardening dry-run
+        run: |
+          bash -n scripts/*.sh bench/*.sh
+          ./scripts/harden_workbench_host.sh --dry-run >/dev/null
+
       - name: Supply-chain audit (cargo-deny)
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
@@ -36,20 +41,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install musl-tools and openssh-server
+      - name: Install musl-tools, openssh-server, and nftables
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq musl-tools gcc-aarch64-linux-gnu openssh-server
+          sudo apt-get install -y -qq musl-tools gcc-aarch64-linux-gnu openssh-server nftables
 
       - name: Install Rust toolchain + musl targets
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-musl, aarch64-unknown-linux-musl
 
-      - name: Run unit, Landlock, & adversarial tests (glibc)
+      - name: Run unit, Landlock, seccomp, & custody tests (glibc)
         run: cargo test --locked
 
-      - name: Run unit, Landlock, & adversarial tests (static musl)
+      - name: Run unit, Landlock, seccomp, & custody tests (static musl)
         run: cargo test --locked --target x86_64-unknown-linux-musl
 
       - name: Build static musl release binaries (x86_64 & aarch64)
@@ -65,3 +70,33 @@ jobs:
 
       - name: Run 25-attack ForceCommand escape benchmark
         run: ./bench/escape_demo.sh target/x86_64-unknown-linux-musl/release/vps-gate
+
+      - name: Run non-root ops & air-gapped coding-workbench dogfood harness
+        run: sudo ./scripts/dogfood_nonroot.sh target/x86_64-unknown-linux-musl/release/vps-gate
+
+      - name: Run live non-root OpenSSH sshd coding-workbench & concurrency vetting
+        run: sudo ./scripts/vet_live_nonroot_sshd.sh target/x86_64-unknown-linux-musl/release/vps-gate
+
+      - name: Validate host hardening nftables, sysctl, & sshd configs
+        run: sudo ./scripts/validate_harden_script.sh
+
+      - name: Run full coding-workbench & pull-only custody E2E qualification
+        run: sudo ./scripts/qualify_workbench_e2e.sh target/x86_64-unknown-linux-musl/release/vps-gate
+
+  test-aarch64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install musl-tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq musl-tools
+
+      - name: Install Rust toolchain + aarch64 musl target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+
+      - name: Run native ARM64 unit, Landlock, seccomp, & custody tests
+        run: cargo test --locked --target aarch64-unknown-linux-musl
