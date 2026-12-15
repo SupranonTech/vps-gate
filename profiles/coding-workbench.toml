@@ -1,0 +1,131 @@
+# Air-gapped remote coding-workbench profile for autonomous coding agents (Claude Code / Codex / OpenClaw).
+# Deploy on a disposable Linux VPS physically removed from production and developer laptops:
+#   - Zero /bin/sh: patches stream cleanly over bounded stdin into `git apply` (with SHA-384 stdin digest).
+#   - `git` rules forbid `-c`, `--config-env`, `--exec-path`, and `--upload-pack` (blocks git RCE flags).
+#   - `git-apply-patch` writes ONLY to `src/` (never `.git/`, never `tests/`, and Landlock strips MAKE_SYM/FIFO/SOCK).
+#   - All rules run with zero `/proc` read access, `block_unix_sockets = true`, Landlock ABI v4 TCP deny_all,
+#     seccomp-bpf blocking AF_INET/AF_INET6/AF_PACKET/AF_VSOCK/AF_UNIX (closes UDP/DNS & abstract Unix sockets),
+#     and hard kernel RLIMITs (CORE=0, AS=512MB, NPROC=128, NOFILE=256).
+#   - If a repo explicitly permits agent-authored tests, add `/srv/workspaces/app/tests` to `git-apply-patch`
+#     and `git-stage` and re-run the upstream test suite on a clean checkout inside the pull-only custody gate.
+
+[policy]
+version = 1
+name = "remote-coding-workbench"
+ledger_path = "/var/log/vps-gate/workbench.jsonl"
+mode = "enforce"
+hash_algorithm = "sha384"
+landlock = "enforce"
+landlock_net = "deny_all"
+no_new_privs = true
+allow_capability_introspection = true
+
+[defaults]
+timeout_secs = 60
+cpu_secs = 45
+memory_mb = 512
+max_output_bytes = 1048576
+fsize_mb = 64
+max_procs = 128
+max_open_files = 256
+
+[[rule]]
+id = "git-readonly"
+binary = "/usr/bin/git"
+cwd = "/srv/workspaces/app"
+allowed_flags = ["--short", "--stat", "--oneline", "--name-only", "--cached", "-n"]
+flag_values = { "-n" = { kind = "int_range", min = 1, max = 100 } }
+block_unix_sockets = true
+landlock_exec_paths = ["/usr/lib/git-core"]
+landlock_read_paths = ["/srv/workspaces/app", "/etc/gitconfig", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/usr/share/git-core"]
+args = [
+  { kind = "enum", values = ["status", "diff", "log", "branch", "ls-files"] },
+]
+extra_args = { kind = "path_under", roots = ["/srv/workspaces/app/src", "/srv/workspaces/app/tests"], allow_symlinks = false }
+max_extra_args = 8
+
+[[rule]]
+id = "git-head-rev"
+binary = "/usr/bin/git"
+cwd = "/srv/workspaces/app"
+block_unix_sockets = true
+landlock_exec_paths = ["/usr/lib/git-core"]
+landlock_read_paths = ["/srv/workspaces/app", "/etc/gitconfig", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/usr/share/git-core"]
+args = [
+  { kind = "literal", value = "rev-parse" },
+  { kind = "literal", value = "HEAD" },
+]
+
+[[rule]]
+id = "read-source"
+binary = "/usr/bin/cat"
+cwd = "/srv/workspaces/app"
+allowed_flags = ["-n"]
+block_unix_sockets = true
+landlock_read_paths = ["/srv/workspaces/app/src", "/srv/workspaces/app/tests"]
+args = [
+  { kind = "path_under", roots = ["/srv/workspaces/app/src", "/srv/workspaces/app/tests"], allow_symlinks = false },
+]
+
+[[rule]]
+id = "git-apply-patch"
+binary = "/usr/bin/git"
+cwd = "/srv/workspaces/app"
+max_stdin_bytes = 524288
+allowed_flags = ["--check", "--stat", "--recount"]
+block_unix_sockets = true
+landlock_exec_paths = ["/usr/lib/git-core"]
+landlock_read_paths = ["/srv/workspaces/app", "/etc/gitconfig", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/usr/share/git-core"]
+landlock_write_paths = ["/srv/workspaces/app/src"]
+args = [
+  { kind = "literal", value = "apply" },
+]
+
+[[rule]]
+id = "git-stage"
+binary = "/usr/bin/git"
+cwd = "/srv/workspaces/app"
+block_unix_sockets = true
+landlock_exec_paths = ["/usr/lib/git-core"]
+landlock_read_paths = ["/srv/workspaces/app", "/etc/gitconfig", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/usr/share/git-core"]
+landlock_write_paths = ["/srv/workspaces/app/.git"]
+args = [
+  { kind = "literal", value = "add" },
+  { kind = "path_under", roots = ["/srv/workspaces/app/src"], allow_symlinks = false },
+]
+extra_args = { kind = "path_under", roots = ["/srv/workspaces/app/src"], allow_symlinks = false }
+max_extra_args = 15
+
+[[rule]]
+id = "git-commit"
+binary = "/usr/bin/git"
+cwd = "/srv/workspaces/app"
+allowed_flags = ["-m"]
+required_flags = ["-m"]
+trailing_flags = ["-m"]
+flag_values = { "-m" = { kind = "text", min_len = 3, max_len = 160 } }
+env = { GIT_AUTHOR_NAME = "vps-gate-agent", GIT_AUTHOR_EMAIL = "agent@workbench.local", GIT_COMMITTER_NAME = "vps-gate-agent", GIT_COMMITTER_EMAIL = "agent@workbench.local" }
+block_unix_sockets = true
+landlock_exec_paths = ["/usr/lib/git-core"]
+landlock_read_paths = ["/srv/workspaces/app", "/etc/gitconfig", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/usr/share/git-core"]
+landlock_write_paths = ["/srv/workspaces/app/.git"]
+args = [
+  { kind = "literal", value = "commit" },
+]
+
+[[rule]]
+id = "python-unittest-offline"
+binary = "/usr/bin/python3"
+cwd = "/srv/workspaces/app"
+allowed_flags = ["-m", "-v", "-s"]
+required_flags = ["-m", "-s"]
+leading_flags = ["-m"]
+trailing_flags = ["-s", "-v"]
+flag_values = { "-m" = { kind = "literal", value = "unittest" }, "-s" = { kind = "literal", value = "tests" } }
+env = { PYTHONDONTWRITEBYTECODE = "1", PYTHONNOUSERSITE = "1" }
+block_unix_sockets = true
+landlock_read_paths = ["/srv/workspaces/app", "/usr/bin", "/usr/lib/python3", "/usr/lib/python3.12", "/usr/local/lib", "/etc/passwd"]
+landlock_write_paths = ["/srv/workspaces/app/.workbench-tmp"]
+args = [
+  { kind = "literal", value = "discover" },
+]

@@ -368,3 +368,142 @@ binary = "/usr/bin/psql"
             && f.message.contains("supranon.com")
     }));
 }
+
+#[test]
+fn cwd_relative_path_under_and_text_matcher() {
+    let dir = std::env::temp_dir().join(format!("vps_gate_cwd_rel_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let src_dir = dir.join("src");
+    let secret_dir = dir.join("secret");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::create_dir_all(&secret_dir).unwrap();
+    let app_file = src_dir.join("calc.py");
+    let secret_file = secret_dir.join("prod.env");
+    fs::write(
+        &app_file, "x = 1
+",
+    )
+    .unwrap();
+    fs::write(
+        &secret_file,
+        "KEY=1
+",
+    )
+    .unwrap();
+
+    let toml = format!(
+        r#"
+[policy]
+version = 1
+name = "cwd-test"
+
+[[rule]]
+id = "git-stage"
+binary = "/usr/bin/git"
+cwd = "{cwd}"
+args = [
+  {{ kind = "literal", value = "add" }},
+  {{ kind = "path_under", roots = ["{src}"], allow_symlinks = false }},
+]
+
+[[rule]]
+id = "git-commit"
+binary = "/usr/bin/git"
+cwd = "{cwd}"
+allowed_flags = ["-m"]
+flag_values = {{ "-m" = {{ kind = "text", min_len = 3, max_len = 120 }} }}
+args = [
+  {{ kind = "literal", value = "commit" }},
+]
+"#,
+        cwd = dir.display(),
+        src = src_dir.display()
+    );
+
+    let pol = Policy::from_toml_str(&toml).unwrap();
+
+    // Relative path inside allowed root resolves to canonical absolute path
+    let ok_rel = pol
+        .evaluate(&parse_command("git add src/calc.py").unwrap())
+        .unwrap();
+    assert_eq!(ok_rel.args[0], "add");
+    assert_eq!(
+        ok_rel.args[1],
+        fs::canonicalize(&app_file).unwrap().to_string_lossy()
+    );
+
+    // Traversal, repo-root dot, and sibling secret dir are all denied
+    assert!(pol
+        .evaluate(&parse_command("git add src/../secret/prod.env").unwrap())
+        .is_err());
+    assert!(pol.evaluate(&parse_command("git add .").unwrap()).is_err());
+    assert!(pol
+        .evaluate(&parse_command("git add secret/prod.env").unwrap())
+        .is_err());
+
+    // Safe commit messages with spaces & punctuation pass; leading '-' and blank fail
+    let ok_msg = pol
+        .evaluate(&parse_command("git commit -m 'fix: repair add() bug (#12)'").unwrap())
+        .unwrap();
+    assert_eq!(
+        ok_msg.args,
+        vec!["commit", "-m", "fix: repair add() bug (#12)"]
+    );
+    assert!(pol
+        .evaluate(&parse_command("git commit -m '-evil'").unwrap())
+        .is_err());
+    assert!(pol
+        .evaluate(&parse_command("git commit -m '   '").unwrap())
+        .is_err());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn enforces_required_leading_and_trailing_flags() {
+    let toml = r#"
+[policy]
+version = 1
+name = "flag-order"
+mode = "enforce"
+
+[[rule]]
+id = "py-unittest"
+binary = "/usr/bin/python3"
+allowed_flags = ["-m", "-s", "-v"]
+required_flags = ["-m", "-s"]
+leading_flags = ["-m"]
+trailing_flags = ["-s", "-v"]
+flag_values = { "-m" = { kind = "literal", value = "unittest" }, "-s" = { kind = "literal", value = "tests" } }
+args = [
+  { kind = "literal", value = "discover" },
+]
+"#;
+    let pol = vps_gate::policy::Policy::from_toml_str(toml).unwrap();
+
+    // Valid order: leading -m before positional 'discover', trailing -s/-v after
+    let ok = vps_gate::lexer::parse_command("python3 -m unittest discover -s tests -v").unwrap();
+    assert!(pol.evaluate(&ok).is_ok());
+
+    // Positional before leading -m (python3 script execution bypass) MUST fail
+    let bad_lead = vps_gate::lexer::parse_command("python3 discover -m unittest -s tests").unwrap();
+    assert_eq!(
+        pol.evaluate(&bad_lead).unwrap_err().code(),
+        "POLICY_MISPLACED_FLAG"
+    );
+
+    // Trailing -s before positional 'discover' MUST fail
+    let bad_trail =
+        vps_gate::lexer::parse_command("python3 -m unittest -s tests discover").unwrap();
+    assert_eq!(
+        pol.evaluate(&bad_trail).unwrap_err().code(),
+        "POLICY_MISPLACED_FLAG"
+    );
+
+    // Missing required -s flag MUST fail
+    let missing_req = vps_gate::lexer::parse_command("python3 -m unittest discover -v").unwrap();
+    assert_eq!(
+        pol.evaluate(&missing_req).unwrap_err().code(),
+        "POLICY_MISSING_REQUIRED_FLAG"
+    );
+}

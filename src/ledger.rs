@@ -7,14 +7,11 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
-use crate::exec::hex_encode;
+pub use crate::hash::{HashAlgorithm, GENESIS_SHA256 as GENESIS_HASH};
 use crate::policy::PolicyMode;
 
 pub const RECEIPT_SCHEMA_VERSION: &str = "vps-gate.receipt.v1";
-pub const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
-
 const TAIL_WINDOW_BYTES: u64 = 65_536;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,7 +26,9 @@ pub enum Verdict {
 pub struct ReceiptInput {
     pub policy_name: String,
     pub mode: PolicyMode,
+    pub hash_algorithm: HashAlgorithm,
     pub landlock_enforced: bool,
+    pub landlock_net_enforced: bool,
     pub client_ip: Option<String>,
     pub ssh_user: Option<String>,
     pub key_type: Option<String>,
@@ -42,21 +41,26 @@ pub struct ReceiptInput {
     pub exit_code: Option<i32>,
     pub timed_out: bool,
     pub output_truncated: bool,
+    pub stdin_truncated: bool,
     pub duration_ms: u64,
+    pub stdin_bytes: usize,
     pub stdout_bytes: usize,
     pub stderr_bytes: usize,
-    pub stdout_sha256: Option<String>,
-    pub stderr_sha256: Option<String>,
+    pub stdin_digest: Option<String>,
+    pub stdout_digest: Option<String>,
+    pub stderr_digest: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReceiptPayload {
     pub schema_version: String,
+    pub hash_algorithm: HashAlgorithm,
     pub seq: u64,
     pub ts_unix_ms: u64,
     pub policy_name: String,
     pub mode: PolicyMode,
     pub landlock_enforced: bool,
+    pub landlock_net_enforced: bool,
     pub client_ip: Option<String>,
     pub ssh_user: Option<String>,
     pub key_type: Option<String>,
@@ -69,11 +73,14 @@ pub struct ReceiptPayload {
     pub exit_code: Option<i32>,
     pub timed_out: bool,
     pub output_truncated: bool,
+    pub stdin_truncated: bool,
     pub duration_ms: u64,
+    pub stdin_bytes: usize,
     pub stdout_bytes: usize,
     pub stderr_bytes: usize,
-    pub stdout_sha256: Option<String>,
-    pub stderr_sha256: Option<String>,
+    pub stdin_digest: Option<String>,
+    pub stdout_digest: Option<String>,
+    pub stderr_digest: Option<String>,
     pub prev_hash: String,
 }
 
@@ -87,6 +94,7 @@ pub struct ReceiptRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LedgerVerification {
     pub entries: u64,
+    pub hash_algorithm: Option<HashAlgorithm>,
     pub head_hash: String,
 }
 
@@ -142,10 +150,12 @@ impl Drop for LockedFile {
 pub fn compute_entry_hash(payload: &ReceiptPayload) -> Result<String, LedgerError> {
     let canonical = serde_json::to_string(payload)
         .map_err(|e| LedgerError::Io(format!("json serialize error: {e}")))?;
-    Ok(hex_encode(&Sha256::digest(canonical.as_bytes())))
+    Ok(payload.hash_algorithm.digest_bytes(canonical.as_bytes()))
 }
 
-pub fn preflight_ledger(path: &Path) -> Result<(), LedgerError> {
+const MIN_LEDGER_FREE_BYTES: u128 = 16 * 1024;
+
+fn open_ledger_rw(path: &Path) -> Result<File, LedgerError> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)
@@ -158,32 +168,58 @@ pub fn preflight_ledger(path: &Path) -> Result<(), LedgerError> {
         .create(true)
         .truncate(false)
         .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(path)
         .map_err(|e| LedgerError::Io(format!("{}: {e}", path.display())))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| LedgerError::Io(format!("{}: {e}", path.display())))?;
+    if !meta.file_type().is_file() {
+        return Err(LedgerError::Io(format!(
+            "{}: ledger path must be a regular file",
+            path.display()
+        )));
+    }
+    Ok(file)
+}
+
+fn check_ledger_free_space(file: &File, path: &Path) -> Result<(), LedgerError> {
+    let mut vfs: libc::statvfs = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::fstatvfs(file.as_raw_fd(), &mut vfs) };
+    if rc != 0 {
+        let err = std::io::Error::last_os_error();
+        return Err(LedgerError::Io(format!(
+            "{}: fstatvfs failed: {err}",
+            path.display()
+        )));
+    }
+    let block_size = if vfs.f_frsize > 0 {
+        vfs.f_frsize
+    } else {
+        vfs.f_bsize
+    };
+    let avail_bytes = (vfs.f_bavail as u128).saturating_mul(block_size as u128);
+    if avail_bytes < MIN_LEDGER_FREE_BYTES {
+        return Err(LedgerError::Io(format!(
+            "{}: insufficient free space on ledger filesystem ({avail_bytes} bytes available, require at least {MIN_LEDGER_FREE_BYTES})",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+pub fn preflight_ledger(path: &Path, expected_alg: HashAlgorithm) -> Result<(), LedgerError> {
+    let file = open_ledger_rw(path)?;
     let mut locked = LockedFile::lock_exclusive(file)?;
-    let _ = read_tail_state(&mut locked.file)?;
+    check_ledger_free_space(&locked.file, path)?;
+    let _ = read_tail_state(&mut locked.file, expected_alg)?;
     Ok(())
 }
 
 pub fn append_receipt(path: &Path, input: ReceiptInput) -> Result<ReceiptRecord, LedgerError> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)
-                .map_err(|e| LedgerError::Io(format!("{}: {e}", parent.display())))?;
-        }
-    }
-
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(path)
-        .map_err(|e| LedgerError::Io(format!("{}: {e}", path.display())))?;
-
+    let file = open_ledger_rw(path)?;
     let mut locked = LockedFile::lock_exclusive(file)?;
-    let (next_seq, prev_hash) = read_tail_state(&mut locked.file)?;
+    let (next_seq, prev_hash) = read_tail_state(&mut locked.file, input.hash_algorithm)?;
 
     let ts_unix_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -192,11 +228,13 @@ pub fn append_receipt(path: &Path, input: ReceiptInput) -> Result<ReceiptRecord,
 
     let payload = ReceiptPayload {
         schema_version: RECEIPT_SCHEMA_VERSION.to_string(),
+        hash_algorithm: input.hash_algorithm,
         seq: next_seq,
         ts_unix_ms,
         policy_name: input.policy_name,
         mode: input.mode,
         landlock_enforced: input.landlock_enforced,
+        landlock_net_enforced: input.landlock_net_enforced,
         client_ip: input.client_ip,
         ssh_user: input.ssh_user,
         key_type: input.key_type,
@@ -209,11 +247,14 @@ pub fn append_receipt(path: &Path, input: ReceiptInput) -> Result<ReceiptRecord,
         exit_code: input.exit_code,
         timed_out: input.timed_out,
         output_truncated: input.output_truncated,
+        stdin_truncated: input.stdin_truncated,
         duration_ms: input.duration_ms,
+        stdin_bytes: input.stdin_bytes,
         stdout_bytes: input.stdout_bytes,
         stderr_bytes: input.stderr_bytes,
-        stdout_sha256: input.stdout_sha256,
-        stderr_sha256: input.stderr_sha256,
+        stdin_digest: input.stdin_digest,
+        stdout_digest: input.stdout_digest,
+        stderr_digest: input.stderr_digest,
         prev_hash,
     };
 
@@ -247,12 +288,15 @@ pub fn append_receipt(path: &Path, input: ReceiptInput) -> Result<ReceiptRecord,
     Ok(record)
 }
 
-fn read_tail_state(file: &mut File) -> Result<(u64, String), LedgerError> {
+fn read_tail_state(
+    file: &mut File,
+    expected_alg: HashAlgorithm,
+) -> Result<(u64, String), LedgerError> {
     let len = file
         .seek(SeekFrom::End(0))
         .map_err(|e| LedgerError::Io(e.to_string()))?;
     if len == 0 {
-        return Ok((1, GENESIS_HASH.to_string()));
+        return Ok((1, expected_alg.genesis_hash().to_string()));
     }
 
     let start = len.saturating_sub(TAIL_WINDOW_BYTES);
@@ -272,6 +316,12 @@ fn read_tail_state(file: &mut File) -> Result<(u64, String), LedgerError> {
 
     let last: ReceiptRecord = serde_json::from_str(last_line)
         .map_err(|e| LedgerError::CorruptedTail(format!("failed to parse last record: {e}")))?;
+    if last.payload.hash_algorithm != expected_alg {
+        return Err(LedgerError::CorruptedTail(format!(
+            "ledger hash_algorithm mismatch: file uses {}, policy requires {} (rotate ledger before changing hash_algorithm)",
+            last.payload.hash_algorithm, expected_alg
+        )));
+    }
     let recomputed = compute_entry_hash(&last.payload)?;
     if recomputed != last.entry_hash {
         return Err(LedgerError::CorruptedTail(format!(
@@ -290,7 +340,8 @@ pub fn read_verified_ledger(
     let reader = BufReader::new(file);
 
     let mut expected_seq: u64 = 1;
-    let mut expected_prev = GENESIS_HASH.to_string();
+    let mut ledger_alg: Option<HashAlgorithm> = None;
+    let mut expected_prev: Option<String> = None;
     let mut entries: u64 = 0;
     let mut records = Vec::new();
 
@@ -307,6 +358,24 @@ pub fn read_verified_ledger(
                 reason: format!("invalid JSON receipt: {e}"),
             })?;
 
+        let alg = match ledger_alg {
+            Some(existing) if existing != record.payload.hash_algorithm => {
+                return Err(LedgerError::VerifyFailed {
+                    line: line_no,
+                    reason: format!(
+                        "hash_algorithm changed mid-ledger from {} to {}",
+                        existing, record.payload.hash_algorithm
+                    ),
+                });
+            }
+            Some(existing) => existing,
+            None => {
+                ledger_alg = Some(record.payload.hash_algorithm);
+                expected_prev = Some(record.payload.hash_algorithm.genesis_hash().to_string());
+                record.payload.hash_algorithm
+            }
+        };
+
         if record.payload.seq != expected_seq {
             return Err(LedgerError::VerifyFailed {
                 line: line_no,
@@ -317,12 +386,13 @@ pub fn read_verified_ledger(
             });
         }
 
-        if record.payload.prev_hash != expected_prev {
+        let want_prev = expected_prev.as_deref().unwrap_or(alg.genesis_hash());
+        if record.payload.prev_hash != want_prev {
             return Err(LedgerError::VerifyFailed {
                 line: line_no,
                 reason: format!(
                     "chain broken: expected prev_hash {}, got {}",
-                    expected_prev, record.payload.prev_hash
+                    want_prev, record.payload.prev_hash
                 ),
             });
         }
@@ -338,7 +408,7 @@ pub fn read_verified_ledger(
             });
         }
 
-        expected_prev = record.entry_hash.clone();
+        expected_prev = Some(record.entry_hash.clone());
         expected_seq += 1;
         entries += 1;
         records.push(record);
@@ -347,7 +417,8 @@ pub fn read_verified_ledger(
     Ok((
         LedgerVerification {
             entries,
-            head_hash: expected_prev,
+            hash_algorithm: ledger_alg,
+            head_hash: expected_prev.unwrap_or_else(|| GENESIS_HASH.to_string()),
         },
         records,
     ))

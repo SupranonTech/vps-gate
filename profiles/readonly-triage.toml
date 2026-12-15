@@ -1,13 +1,16 @@
 # Read-only incident triage profile for Claude Code / Codex / SRE agents on Ubuntu/Debian VPS.
-# Strictly zero mutation capability; kernel Landlock enforces read-only paths.
+# Strictly zero mutation capability; Linux Landlock enforces read-only paths and denies TCP.
 
 [policy]
 version = 1
 name = "readonly-vps-triage"
 ledger_path = "/var/log/vps-gate/triage.jsonl"
 mode = "enforce"
+hash_algorithm = "sha384"
 landlock = "enforce"
+landlock_net = "deny_all"
 no_new_privs = true
+allow_capability_introspection = true
 
 [defaults]
 timeout_secs = 10
@@ -33,7 +36,7 @@ args = []
 id = "disk-usage"
 binary = "/usr/bin/df"
 allowed_flags = ["-h", "-T"]
-landlock_read_paths = ["/proc", "/etc/mtab", "/"]
+landlock_read_paths = ["/proc", "/etc/mtab"]
 args = []
 
 [[rule]]
@@ -46,9 +49,11 @@ args = []
 [[rule]]
 id = "journalctl-read"
 binary = "/usr/bin/journalctl"
+# journalctl mmaps journal files; 0 disables RLIMIT_AS while keeping CPU/timeout/output caps.
+memory_mb = 0
 allowed_flags = ["--no-pager", "-u", "-n", "--since"]
 flag_values = { "-u" = { kind = "ident", min_len = 2, max_len = 64, allow_dot = true, allow_at = true }, "-n" = { kind = "int_range", min = 1, max = 500 }, "--since" = { kind = "time_spec" } }
-landlock_read_paths = ["/var/log/journal", "/run/log/journal", "/etc/machine-id", "/proc"]
+landlock_read_paths = ["/var/log/journal", "/run/log/journal", "/etc/machine-id", "/etc/nsswitch.conf", "/etc/passwd", "/etc/group", "/proc", "/sys"]
 args = []
 
 [[rule]]

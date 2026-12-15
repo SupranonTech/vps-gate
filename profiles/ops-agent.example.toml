@@ -3,8 +3,11 @@ version = 1
 name = "ops-agent-readonly-plus-restart"
 ledger_path = "/var/log/vps-gate/receipts.jsonl"
 mode = "enforce"
+hash_algorithm = "sha384"
 landlock = "best_effort"
+landlock_net = "deny_all"
 no_new_privs = true
+allow_capability_introspection = true
 
 [defaults]
 timeout_secs = 15
@@ -16,8 +19,9 @@ fsize_mb = 16
 [[rule]]
 id = "systemctl-service-ops"
 binary = "/usr/bin/systemctl"
+memory_mb = 0
 allowed_flags = ["--no-pager"]
-landlock_read_paths = ["/etc/systemd", "/usr/lib/systemd", "/proc", "/sys/fs/cgroup", "/run/systemd"]
+landlock_read_paths = ["/etc/systemd", "/etc/nsswitch.conf", "/etc/passwd", "/etc/group", "/usr/lib/systemd", "/proc", "/sys/fs/cgroup", "/run/systemd"]
 landlock_write_paths = ["/run/systemd", "/run/dbus"]
 args = [
   { kind = "enum", values = ["status", "restart", "is-active"] },
@@ -27,9 +31,10 @@ args = [
 [[rule]]
 id = "journalctl-app-logs"
 binary = "/usr/bin/journalctl"
+memory_mb = 0
 allowed_flags = ["--no-pager", "-u", "-n", "--since"]
 flag_values = { "-u" = { kind = "ident", min_len = 2, max_len = 64, allow_dot = true, allow_at = true }, "-n" = { kind = "int_range", min = 1, max = 500 }, "--since" = { kind = "time_spec" } }
-landlock_read_paths = ["/var/log/journal", "/run/log/journal", "/etc/machine-id", "/proc"]
+landlock_read_paths = ["/var/log/journal", "/run/log/journal", "/etc/machine-id", "/etc/nsswitch.conf", "/etc/passwd", "/etc/group", "/proc", "/sys"]
 args = []
 
 [[rule]]
