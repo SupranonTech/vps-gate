@@ -13,7 +13,7 @@ jobs:
   lint-and-supply-chain:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain (fmt + clippy)
         uses: dtolnay/rust-toolchain@stable
@@ -40,7 +40,7 @@ jobs:
   test-and-e2e:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install musl-tools, openssh-server, and nftables
         run: |
@@ -87,7 +87,7 @@ jobs:
   test-aarch64:
     runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install musl-tools
         run: |

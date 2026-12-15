@@ -13,7 +13,7 @@ jobs:
   build-and-release:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install musl-tools, openssh-server, and nftables
         run: |
@@ -54,7 +54,7 @@ jobs:
           cat dist/SHA256SUMS.txt
 
       - name: Attest SLSA Build Provenance (Sigstore)
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             dist/vps-gate-*
