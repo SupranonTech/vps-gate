@@ -189,7 +189,14 @@ if [[ ${#ALLOW_PREFIXES[@]} -gt 0 ]]; then
   done
 fi
 
+set +e
 ATTESTATION="$("${CMD[@]}")"
+VERIFY_RC=$?
+set -e
+if [[ "$VERIFY_RC" -ne 0 ]]; then
+  [[ -n "$ATTESTATION" ]] && printf '%s\n' "$ATTESTATION"
+  exit "$VERIFY_RC"
+fi
 
 if [[ -n "$VERIFY_CMD" ]]; then
   if [[ "$REPLACE_TESTS" -eq 1 ]]; then
