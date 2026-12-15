@@ -1,6 +1,7 @@
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -9,9 +10,10 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
+use crate::landlock::{prepare_ruleset, restrict_self_pre_exec};
 use crate::policy::ExecutionPlan;
 
-const SAFE_PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
+pub const SAFE_PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +22,7 @@ pub struct ExecOutcome {
     pub signal: Option<i32>,
     pub timed_out: bool,
     pub output_truncated: bool,
+    pub landlock_enforced: bool,
     pub duration_ms: u64,
     pub stdout_bytes: usize,
     pub stderr_bytes: usize,
@@ -29,6 +32,7 @@ pub struct ExecOutcome {
 
 #[derive(Debug)]
 pub enum ExecError {
+    Landlock(String),
     Spawn(String),
     Wait(String),
 }
@@ -36,6 +40,7 @@ pub enum ExecError {
 impl fmt::Display for ExecError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            ExecError::Landlock(msg) => write!(f, "failed to prepare landlock ruleset: {msg}"),
             ExecError::Spawn(msg) => write!(f, "failed to spawn child process: {msg}"),
             ExecError::Wait(msg) => write!(f, "failed while waiting on child process: {msg}"),
         }
@@ -64,6 +69,23 @@ macro_rules! tighten_rlimit {
     }};
 }
 
+pub fn resolve_in_safe_path(program: &str) -> Option<PathBuf> {
+    let p = Path::new(program);
+    if p.is_absolute() {
+        return p.is_file().then(|| p.to_path_buf());
+    }
+    if program.contains('/') {
+        return None;
+    }
+    for dir in SAFE_PATH.split(':') {
+        let candidate = Path::new(dir).join(program);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 pub fn execute_plan<W1, W2>(
     plan: &ExecutionPlan,
     stdout_sink: W1,
@@ -74,10 +96,15 @@ where
     W2: Write + Send + 'static,
 {
     let start = Instant::now();
+    let prepared_ll =
+        prepare_ruleset(&plan.landlock).map_err(|e| ExecError::Landlock(e.to_string()))?;
+    let ll_raw_fd = prepared_ll.as_ref().map(|ll| ll.raw_fd());
+    let landlock_enforced = ll_raw_fd.is_some();
+
     let cpu_secs = plan.limits.cpu_secs;
     let mem_bytes = plan.limits.memory_mb.saturating_mul(1024 * 1024);
     let fsize_bytes = plan.limits.fsize_mb.saturating_mul(1024 * 1024);
-    let no_new_privs = plan.no_new_privs;
+    let no_new_privs = plan.no_new_privs || landlock_enforced;
 
     let mut cmd = Command::new(&plan.binary);
     cmd.args(&plan.args)
@@ -102,6 +129,9 @@ where
             if no_new_privs && libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
                 return Err(io::Error::last_os_error());
             }
+            if let Some(fd) = ll_raw_fd {
+                restrict_self_pre_exec(fd)?;
+            }
             tighten_rlimit!(libc::RLIMIT_CPU, cpu_secs);
             tighten_rlimit!(libc::RLIMIT_AS, mem_bytes);
             tighten_rlimit!(libc::RLIMIT_FSIZE, fsize_bytes);
@@ -112,6 +142,8 @@ where
     let mut child = cmd
         .spawn()
         .map_err(|e| ExecError::Spawn(format!("{}: {e}", plan.binary.display())))?;
+    // Parent no longer needs the Landlock ruleset FD once the child has forked/exec'd.
+    drop(prepared_ll);
 
     let pgid = child.id() as libc::pid_t;
     let child_stdout = child
@@ -149,16 +181,12 @@ where
             Ok(None) => {
                 if overflowed.load(Ordering::SeqCst) {
                     kill_process_group(pgid);
-                    break child
-                        .wait()
-                        .map_err(|e| ExecError::Wait(e.to_string()))?;
+                    break child.wait().map_err(|e| ExecError::Wait(e.to_string()))?;
                 }
                 if start.elapsed() >= timeout {
                     timed_out = true;
                     kill_process_group(pgid);
-                    break child
-                        .wait()
-                        .map_err(|e| ExecError::Wait(e.to_string()))?;
+                    break child.wait().map_err(|e| ExecError::Wait(e.to_string()))?;
                 }
                 thread::sleep(POLL_INTERVAL);
             }
@@ -170,7 +198,6 @@ where
         }
     };
 
-    // Ensure no orphaned descendants remain in the child's process group.
     kill_process_group(pgid);
 
     let (stdout_bytes, stdout_sha256) = out_handle
@@ -199,6 +226,7 @@ where
         signal,
         timed_out,
         output_truncated,
+        landlock_enforced,
         duration_ms: start.elapsed().as_millis() as u64,
         stdout_bytes,
         stderr_bytes,
@@ -258,12 +286,8 @@ fn take_budget(remaining: &AtomicUsize, wanted: usize) -> usize {
             return 0;
         }
         let grant = cur.min(wanted);
-        match remaining.compare_exchange_weak(
-            cur,
-            cur - grant,
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        ) {
+        match remaining.compare_exchange_weak(cur, cur - grant, Ordering::SeqCst, Ordering::SeqCst)
+        {
             Ok(_) => return grant,
             Err(observed) => cur = observed,
         }

@@ -86,7 +86,8 @@ fn allows_valid_commands_and_pins_absolute_binary() {
     assert_eq!(plan.binary, PathBuf::from("/usr/bin/systemctl"));
     assert_eq!(plan.args, vec!["--no-pager", "status", "nginx"]);
 
-    let cmd = parse_command("journalctl -u app@1.service --since=\"10 minutes ago\" -n 50").unwrap();
+    let cmd =
+        parse_command("journalctl -u app@1.service --since=\"10 minutes ago\" -n 50").unwrap();
     let plan = policy.evaluate(&cmd).unwrap();
     assert_eq!(plan.rule_id, "journalctl-logs");
     assert_eq!(plan.binary, PathBuf::from("/usr/bin/journalctl"));
@@ -98,7 +99,10 @@ fn allows_valid_commands_and_pins_absolute_binary() {
         plan.args,
         vec![
             "-n=25".to_string(),
-            fs::canonicalize(&log_file).unwrap().to_string_lossy().into_owned()
+            fs::canonicalize(&log_file)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
         ]
     );
 
@@ -260,11 +264,7 @@ fn blocks_path_traversal_and_symlink_escapes() {
     ));
 
     // Intermediate directory escape symlink
-    let cmd = parse_command(&format!(
-        "tail -n 10 {}/prod.log",
-        evil_subdir.display()
-    ))
-    .unwrap();
+    let cmd = parse_command(&format!("tail -n 10 {}/prod.log", evil_subdir.display())).unwrap();
     assert!(matches!(
         strict_policy.evaluate(&cmd),
         Err(DenyReason::InvalidPositionalArg { .. })
@@ -295,11 +295,7 @@ fn blocks_path_traversal_and_symlink_escapes() {
         Err(DenyReason::InvalidPositionalArg { .. })
     ));
 
-    let cmd = parse_command(&format!(
-        "tail -n 10 {}/prod.log",
-        evil_subdir.display()
-    ))
-    .unwrap();
+    let cmd = parse_command(&format!("tail -n 10 {}/prod.log", evil_subdir.display())).unwrap();
     assert!(matches!(
         relaxed_policy.evaluate(&cmd),
         Err(DenyReason::InvalidPositionalArg { .. })
@@ -360,8 +356,12 @@ binary = "/usr/bin/psql"
     let policy = Policy::from_toml_str(raw).unwrap();
     let findings = policy.lint(false);
 
-    assert!(findings.iter().any(|f| f.code == "NO_NEW_PRIVS_DISABLED" && f.severity == LintSeverity::Warning));
-    assert!(findings.iter().any(|f| f.code == "SHELL_BINARY_ALLOWLISTED" && f.severity == LintSeverity::Error));
+    assert!(findings
+        .iter()
+        .any(|f| f.code == "NO_NEW_PRIVS_DISABLED" && f.severity == LintSeverity::Warning));
+    assert!(findings
+        .iter()
+        .any(|f| f.code == "SHELL_BINARY_ALLOWLISTED" && f.severity == LintSeverity::Error));
     assert!(findings.iter().any(|f| {
         f.code == "STATEFUL_EXECUTION_BOUNDARY"
             && f.severity == LintSeverity::Boundary

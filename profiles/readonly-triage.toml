@@ -1,0 +1,61 @@
+# Read-only incident triage profile for Claude Code / Codex / SRE agents on Ubuntu/Debian VPS.
+# Strictly zero mutation capability; kernel Landlock enforces read-only paths.
+
+[policy]
+version = 1
+name = "readonly-vps-triage"
+ledger_path = "/var/log/vps-gate/triage.jsonl"
+mode = "enforce"
+landlock = "enforce"
+no_new_privs = true
+
+[defaults]
+timeout_secs = 10
+cpu_secs = 8
+memory_mb = 256
+max_output_bytes = 262144
+fsize_mb = 1
+
+[[rule]]
+id = "kernel-info"
+binary = "/usr/bin/uname"
+allowed_flags = ["-s", "-r", "-m"]
+args = []
+
+[[rule]]
+id = "uptime-check"
+binary = "/usr/bin/uptime"
+allowed_flags = ["-p"]
+landlock_read_paths = ["/proc", "/var/run/utmp", "/run/utmp"]
+args = []
+
+[[rule]]
+id = "disk-usage"
+binary = "/usr/bin/df"
+allowed_flags = ["-h", "-T"]
+landlock_read_paths = ["/proc", "/etc/mtab", "/"]
+args = []
+
+[[rule]]
+id = "memory-usage"
+binary = "/usr/bin/free"
+allowed_flags = ["-m", "-h"]
+landlock_read_paths = ["/proc"]
+args = []
+
+[[rule]]
+id = "journalctl-read"
+binary = "/usr/bin/journalctl"
+allowed_flags = ["--no-pager", "-u", "-n", "--since"]
+flag_values = { "-u" = { kind = "ident", min_len = 2, max_len = 64, allow_dot = true, allow_at = true }, "-n" = { kind = "int_range", min = 1, max = 500 }, "--since" = { kind = "time_spec" } }
+landlock_read_paths = ["/var/log/journal", "/run/log/journal", "/etc/machine-id", "/proc"]
+args = []
+
+[[rule]]
+id = "app-log-tail"
+binary = "/usr/bin/tail"
+allowed_flags = ["-n"]
+flag_values = { "-n" = { kind = "int_range", min = 1, max = 500 } }
+args = [
+  { kind = "path_under", roots = ["/var/log/app", "/var/log/nginx"], allow_symlinks = false, extensions = ["log"] },
+]

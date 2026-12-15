@@ -10,9 +10,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::exec::hex_encode;
+use crate::policy::PolicyMode;
 
-pub const GENESIS_HASH: &str =
-    "0000000000000000000000000000000000000000000000000000000000000000";
+pub const RECEIPT_SCHEMA_VERSION: &str = "vps-gate.receipt.v1";
+pub const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
 const TAIL_WINDOW_BYTES: u64 = 65_536;
 
@@ -21,11 +22,14 @@ const TAIL_WINDOW_BYTES: u64 = 65_536;
 pub enum Verdict {
     Allow,
     Deny,
+    WouldDeny,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceiptInput {
     pub policy_name: String,
+    pub mode: PolicyMode,
+    pub landlock_enforced: bool,
     pub client_ip: Option<String>,
     pub ssh_user: Option<String>,
     pub key_type: Option<String>,
@@ -47,9 +51,12 @@ pub struct ReceiptInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReceiptPayload {
+    pub schema_version: String,
     pub seq: u64,
     pub ts_unix_ms: u64,
     pub policy_name: String,
+    pub mode: PolicyMode,
+    pub landlock_enforced: bool,
     pub client_ip: Option<String>,
     pub ssh_user: Option<String>,
     pub key_type: Option<String>,
@@ -138,6 +145,26 @@ pub fn compute_entry_hash(payload: &ReceiptPayload) -> Result<String, LedgerErro
     Ok(hex_encode(&Sha256::digest(canonical.as_bytes())))
 }
 
+pub fn preflight_ledger(path: &Path) -> Result<(), LedgerError> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| LedgerError::Io(format!("{}: {e}", parent.display())))?;
+        }
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path)
+        .map_err(|e| LedgerError::Io(format!("{}: {e}", path.display())))?;
+    let mut locked = LockedFile::lock_exclusive(file)?;
+    let _ = read_tail_state(&mut locked.file)?;
+    Ok(())
+}
+
 pub fn append_receipt(path: &Path, input: ReceiptInput) -> Result<ReceiptRecord, LedgerError> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -150,6 +177,7 @@ pub fn append_receipt(path: &Path, input: ReceiptInput) -> Result<ReceiptRecord,
         .read(true)
         .write(true)
         .create(true)
+        .truncate(false)
         .mode(0o600)
         .open(path)
         .map_err(|e| LedgerError::Io(format!("{}: {e}", path.display())))?;
@@ -163,9 +191,12 @@ pub fn append_receipt(path: &Path, input: ReceiptInput) -> Result<ReceiptRecord,
         .unwrap_or(0);
 
     let payload = ReceiptPayload {
+        schema_version: RECEIPT_SCHEMA_VERSION.to_string(),
         seq: next_seq,
         ts_unix_ms,
         policy_name: input.policy_name,
+        mode: input.mode,
+        landlock_enforced: input.landlock_enforced,
         client_ip: input.client_ip,
         ssh_user: input.ssh_user,
         key_type: input.key_type,
@@ -252,14 +283,16 @@ fn read_tail_state(file: &mut File) -> Result<(u64, String), LedgerError> {
     Ok((last.payload.seq + 1, last.entry_hash))
 }
 
-pub fn verify_ledger(path: &Path) -> Result<LedgerVerification, LedgerError> {
-    let file = File::open(path)
-        .map_err(|e| LedgerError::Io(format!("{}: {e}", path.display())))?;
+pub fn read_verified_ledger(
+    path: &Path,
+) -> Result<(LedgerVerification, Vec<ReceiptRecord>), LedgerError> {
+    let file = File::open(path).map_err(|e| LedgerError::Io(format!("{}: {e}", path.display())))?;
     let reader = BufReader::new(file);
 
     let mut expected_seq: u64 = 1;
     let mut expected_prev = GENESIS_HASH.to_string();
     let mut entries: u64 = 0;
+    let mut records = Vec::new();
 
     for (idx, line_res) in reader.lines().enumerate() {
         let line_no = idx + 1;
@@ -268,12 +301,11 @@ pub fn verify_ledger(path: &Path) -> Result<LedgerVerification, LedgerError> {
             continue;
         }
 
-        let record: ReceiptRecord = serde_json::from_str(&line).map_err(|e| {
-            LedgerError::VerifyFailed {
+        let record: ReceiptRecord =
+            serde_json::from_str(&line).map_err(|e| LedgerError::VerifyFailed {
                 line: line_no,
                 reason: format!("invalid JSON receipt: {e}"),
-            }
-        })?;
+            })?;
 
         if record.payload.seq != expected_seq {
             return Err(LedgerError::VerifyFailed {
@@ -306,32 +338,22 @@ pub fn verify_ledger(path: &Path) -> Result<LedgerVerification, LedgerError> {
             });
         }
 
-        expected_prev = record.entry_hash;
+        expected_prev = record.entry_hash.clone();
         expected_seq += 1;
         entries += 1;
+        records.push(record);
     }
 
-    Ok(LedgerVerification {
-        entries,
-        head_hash: expected_prev,
-    })
+    Ok((
+        LedgerVerification {
+            entries,
+            head_hash: expected_prev,
+        },
+        records,
+    ))
 }
 
-pub fn preflight_ledger(path: &Path) -> Result<(), LedgerError> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)
-                .map_err(|e| LedgerError::Io(format!("{}: {e}", parent.display())))?;
-        }
-    }
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|e| LedgerError::Io(format!("{}: {e}", path.display())))?;
-    let mut locked = LockedFile::lock_exclusive(file)?;
-    let _ = read_tail_state(&mut locked.file)?;
-    Ok(())
+pub fn verify_ledger(path: &Path) -> Result<LedgerVerification, LedgerError> {
+    let (v, _) = read_verified_ledger(path)?;
+    Ok(v)
 }

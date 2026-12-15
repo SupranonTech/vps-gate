@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io;
@@ -6,13 +7,16 @@ use std::process;
 
 use serde_json::json;
 
-use vps_gate::exec::execute_plan;
+use vps_gate::exec::{execute_plan, resolve_in_safe_path};
+use vps_gate::landlock::{LandlockMode, LandlockSpec};
 use vps_gate::ledger::{
-    append_receipt, preflight_ledger, verify_ledger, ReceiptInput, Verdict,
+    append_receipt, preflight_ledger, read_verified_ledger, verify_ledger, ReceiptInput, Verdict,
 };
 use vps_gate::lexer::parse_command;
-use vps_gate::policy::{LintSeverity, Policy};
+use vps_gate::policy::{ExecutionPlan, LintSeverity, Policy, PolicyMode, SHELL_BINARIES};
+use vps_gate::report::{build_report, render_text};
 use vps_gate::ssh::{openssh_sha256_fingerprint_from_b64, SshContext};
+use vps_gate::suggest::synthesize_policy;
 
 const EXIT_USAGE: i32 = 2;
 const EXIT_LEDGER_IO: i32 = 74;
@@ -41,9 +45,11 @@ fn dispatch(args: &[String]) -> i32 {
             0
         }
         "run" => cmd_run(&args[2..]),
-        "--profile" | "-p" | "--ledger" => cmd_run(&args[1..]),
+        "--profile" | "-p" | "--ledger" | "--mode" => cmd_run(&args[1..]),
         "check" => cmd_check(&args[2..]),
         "lint" => cmd_lint(&args[2..]),
+        "report" => cmd_report(&args[2..]),
+        "suggest" => cmd_suggest(&args[2..]),
         "verify-ledger" => cmd_verify_ledger(&args[2..]),
         "authorized-keys" => cmd_authorized_keys(&args[2..]),
         other => {
@@ -60,12 +66,14 @@ fn print_usage() {
 vps-gate {} - host-side OpenSSH ForceCommand capability gatekeeper
 
 USAGE:
-    vps-gate --profile <POLICY.toml> [--ledger <PATH>]
-    vps-gate run --profile <POLICY.toml> [--ledger <PATH>]
+    vps-gate --profile <POLICY.toml> [--ledger <PATH>] [--mode enforce|audit]
+    vps-gate run --profile <POLICY.toml> [--ledger <PATH>] [--mode enforce|audit]
     vps-gate check --profile <POLICY.toml> --cmd <COMMAND> [--json]
     vps-gate lint --profile <POLICY.toml> [--no-host-check]
+    vps-gate report --profile <POLICY.toml> [--ledger <LEDGER.jsonl>] [--json]
+    vps-gate suggest <LEDGER.jsonl> [--name <POLICY_NAME>]
     vps-gate verify-ledger <LEDGER.jsonl>
-    vps-gate authorized-keys --profile <POLICY.toml> --pubkey <KEY.pub> [--binary <PATH>] [--ledger <PATH>]",
+    vps-gate authorized-keys --profile <POLICY.toml> --pubkey <KEY.pub> [--binary <PATH>] [--ledger <PATH>] [--mode enforce|audit]",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -77,9 +85,20 @@ fn next_val<'a>(args: &'a [String], idx: &mut usize, flag: &str) -> Result<&'a s
         .ok_or_else(|| format!("missing value for {flag}"))
 }
 
+fn parse_mode(s: &str) -> Result<PolicyMode, String> {
+    match s {
+        "enforce" => Ok(PolicyMode::Enforce),
+        "audit" => Ok(PolicyMode::Audit),
+        other => Err(format!(
+            "invalid mode '{other}' (expected 'enforce' or 'audit')"
+        )),
+    }
+}
+
 fn cmd_run(args: &[String]) -> i32 {
     let mut profile_path: Option<PathBuf> = None;
     let mut cli_ledger: Option<PathBuf> = None;
+    let mut cli_mode: Option<PolicyMode> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -93,6 +112,13 @@ fn cmd_run(args: &[String]) -> i32 {
             },
             "--ledger" => match next_val(args, &mut i, "--ledger") {
                 Ok(v) => cli_ledger = Some(PathBuf::from(v)),
+                Err(e) => {
+                    eprintln!("[vps-gate] {e}");
+                    return EXIT_USAGE;
+                }
+            },
+            "--mode" => match next_val(args, &mut i, "--mode").and_then(parse_mode) {
+                Ok(m) => cli_mode = Some(m),
                 Err(e) => {
                     eprintln!("[vps-gate] {e}");
                     return EXIT_USAGE;
@@ -119,6 +145,7 @@ fn cmd_run(args: &[String]) -> i32 {
         }
     };
 
+    let effective_mode = cli_mode.unwrap_or(policy.policy.mode);
     let ledger_path = cli_ledger.or_else(|| policy.policy.ledger_path.clone());
     let ctx = SshContext::from_env();
 
@@ -127,6 +154,7 @@ fn cmd_run(args: &[String]) -> i32 {
         record_deny(
             ledger_path.as_deref(),
             &policy.policy.name,
+            effective_mode,
             &ctx,
             "",
             "INTERACTIVE_SESSION_DENIED",
@@ -136,6 +164,7 @@ fn cmd_run(args: &[String]) -> i32 {
         return EXIT_DENIED;
     };
 
+    // Lexer always fails closed even in audit mode — never allow shell syntax or control bytes.
     let parsed = match parse_command(raw_cmd) {
         Ok(c) => c,
         Err(err) => {
@@ -143,6 +172,7 @@ fn cmd_run(args: &[String]) -> i32 {
             record_deny(
                 ledger_path.as_deref(),
                 &policy.policy.name,
+                effective_mode,
                 &ctx,
                 raw_cmd,
                 err.code(),
@@ -153,20 +183,76 @@ fn cmd_run(args: &[String]) -> i32 {
         }
     };
 
-    let plan = match policy.evaluate(&parsed) {
-        Ok(p) => p,
+    let (plan, verdict, deny_code, deny_reason) = match policy.evaluate(&parsed) {
+        Ok(p) => (p, Verdict::Allow, None, None),
         Err(reason) => {
+            let code = reason.code().to_string();
             let msg = reason.to_string();
-            record_deny(
-                ledger_path.as_deref(),
-                &policy.policy.name,
-                &ctx,
-                raw_cmd,
-                reason.code(),
-                &msg,
-            );
-            eprintln!("[vps-gate] denied ({}): {msg}", reason.code());
-            return EXIT_DENIED;
+
+            if effective_mode == PolicyMode::Audit {
+                let bin_name = Path::new(&parsed.program)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&parsed.program);
+                if SHELL_BINARIES.contains(&bin_name) {
+                    let shell_msg =
+                        format!("shell binary '{bin_name}' is blocked even in audit mode");
+                    record_deny(
+                        ledger_path.as_deref(),
+                        &policy.policy.name,
+                        effective_mode,
+                        &ctx,
+                        raw_cmd,
+                        "AUDIT_SHELL_BLOCKED",
+                        &shell_msg,
+                    );
+                    eprintln!("[vps-gate] denied (AUDIT_SHELL_BLOCKED): {shell_msg}");
+                    return EXIT_DENIED;
+                }
+
+                let Some(resolved_bin) = resolve_in_safe_path(&parsed.program) else {
+                    record_deny(
+                        ledger_path.as_deref(),
+                        &policy.policy.name,
+                        effective_mode,
+                        &ctx,
+                        raw_cmd,
+                        &code,
+                        &msg,
+                    );
+                    eprintln!("[vps-gate] denied ({code}): {msg}");
+                    return EXIT_DENIED;
+                };
+
+                eprintln!("[vps-gate] audit-mode would_deny ({code}): {msg}");
+                let audit_plan = ExecutionPlan {
+                    rule_id: "audit-passthrough".to_string(),
+                    binary: resolved_bin.clone(),
+                    args: parsed.args.clone(),
+                    env: BTreeMap::new(),
+                    limits: policy.default_limits(),
+                    no_new_privs: true,
+                    landlock: LandlockSpec {
+                        mode: LandlockMode::Off,
+                        binary: resolved_bin,
+                        read_paths: vec![],
+                        write_paths: vec![],
+                    },
+                };
+                (audit_plan, Verdict::WouldDeny, Some(code), Some(msg))
+            } else {
+                record_deny(
+                    ledger_path.as_deref(),
+                    &policy.policy.name,
+                    effective_mode,
+                    &ctx,
+                    raw_cmd,
+                    &code,
+                    &msg,
+                );
+                eprintln!("[vps-gate] denied ({code}): {msg}");
+                return EXIT_DENIED;
+            }
         }
     };
 
@@ -197,15 +283,21 @@ fn cmd_run(args: &[String]) -> i32 {
                     lp,
                     ReceiptInput {
                         policy_name: policy.policy.name.clone(),
+                        mode: effective_mode,
+                        landlock_enforced: outcome.landlock_enforced,
                         client_ip: ctx.client_ip.clone(),
                         ssh_user: ctx.ssh_user.clone(),
                         key_type: ctx.key_type.clone(),
                         key_fingerprint: ctx.key_fingerprint.clone(),
                         raw_command: raw_cmd.to_string(),
-                        verdict: Verdict::Allow,
-                        rule_id: Some(plan.rule_id.clone()),
-                        deny_code: None,
-                        deny_reason: None,
+                        verdict,
+                        rule_id: if verdict == Verdict::Allow {
+                            Some(plan.rule_id.clone())
+                        } else {
+                            None
+                        },
+                        deny_code,
+                        deny_reason,
                         exit_code: Some(outcome.exit_code),
                         timed_out: outcome.timed_out,
                         output_truncated: outcome.output_truncated,
@@ -229,6 +321,7 @@ fn cmd_run(args: &[String]) -> i32 {
             record_deny(
                 ledger_path.as_deref(),
                 &policy.policy.name,
+                effective_mode,
                 &ctx,
                 raw_cmd,
                 "EXEC_SPAWN_FAILED",
@@ -243,6 +336,7 @@ fn cmd_run(args: &[String]) -> i32 {
 fn record_deny(
     ledger_path: Option<&Path>,
     policy_name: &str,
+    mode: PolicyMode,
     ctx: &SshContext,
     raw_cmd: &str,
     code: &str,
@@ -255,6 +349,8 @@ fn record_deny(
         lp,
         ReceiptInput {
             policy_name: policy_name.to_string(),
+            mode,
+            landlock_enforced: false,
             client_ip: ctx.client_ip.clone(),
             ssh_user: ctx.ssh_user.clone(),
             key_type: ctx.key_type.clone(),
@@ -354,6 +450,8 @@ fn cmd_check(args: &[String]) -> i32 {
                         "binary": plan.binary.to_string_lossy(),
                         "args": plan.args,
                         "no_new_privs": plan.no_new_privs,
+                        "landlock_mode": plan.landlock.mode.to_string(),
+                        "landlock_read_paths": plan.landlock.read_paths.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>(),
                         "limits": {
                             "timeout_secs": plan.limits.timeout_secs,
                             "cpu_secs": plan.limits.cpu_secs,
@@ -365,10 +463,11 @@ fn cmd_check(args: &[String]) -> i32 {
                 );
             } else {
                 println!(
-                    "ALLOW rule={} binary={} args={:?}",
+                    "ALLOW rule={} binary={} args={:?} landlock={}",
                     plan.rule_id,
                     plan.binary.display(),
-                    plan.args
+                    plan.args,
+                    plan.landlock.mode
                 );
             }
             0
@@ -452,6 +551,138 @@ fn cmd_lint(args: &[String]) -> i32 {
     }
 }
 
+fn cmd_report(args: &[String]) -> i32 {
+    let mut profile_path: Option<PathBuf> = None;
+    let mut ledger_path: Option<PathBuf> = None;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--profile" | "-p" => match next_val(args, &mut i, "--profile") {
+                Ok(v) => profile_path = Some(PathBuf::from(v)),
+                Err(e) => {
+                    eprintln!("[vps-gate] {e}");
+                    return EXIT_USAGE;
+                }
+            },
+            "--ledger" | "-l" => match next_val(args, &mut i, "--ledger") {
+                Ok(v) => ledger_path = Some(PathBuf::from(v)),
+                Err(e) => {
+                    eprintln!("[vps-gate] {e}");
+                    return EXIT_USAGE;
+                }
+            },
+            "--json" => as_json = true,
+            other => {
+                eprintln!("[vps-gate] unknown report option: {other}");
+                return EXIT_USAGE;
+            }
+        }
+        i += 1;
+    }
+
+    let Some(profile_path) = profile_path else {
+        eprintln!("[vps-gate] report requires --profile <POLICY.toml> [--ledger <LEDGER.jsonl>]");
+        return EXIT_USAGE;
+    };
+
+    let policy = match Policy::from_file(&profile_path) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("[vps-gate] {e}");
+            return 1;
+        }
+    };
+
+    let records = if let Some(lp) = ledger_path.as_deref() {
+        match read_verified_ledger(lp) {
+            Ok((_, recs)) => Some(recs),
+            Err(e) => {
+                eprintln!("[vps-gate] ledger verification failed: {e}");
+                return 1;
+            }
+        }
+    } else {
+        None
+    };
+
+    let report = build_report(&policy, records.as_deref());
+    if as_json {
+        match serde_json::to_string_pretty(&report) {
+            Ok(s) => println!("{s}"),
+            Err(e) => {
+                eprintln!("[vps-gate] json error: {e}");
+                return 1;
+            }
+        }
+    } else {
+        print!("{}", render_text(&report));
+    }
+    0
+}
+
+fn cmd_suggest(args: &[String]) -> i32 {
+    let mut ledger_path: Option<PathBuf> = None;
+    let mut policy_name = "suggested-least-privilege".to_string();
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--name" | "-n" => match next_val(args, &mut i, "--name") {
+                Ok(v) => policy_name = v.to_string(),
+                Err(e) => {
+                    eprintln!("[vps-gate] {e}");
+                    return EXIT_USAGE;
+                }
+            },
+            "--ledger" | "-l" => match next_val(args, &mut i, "--ledger") {
+                Ok(v) => ledger_path = Some(PathBuf::from(v)),
+                Err(e) => {
+                    eprintln!("[vps-gate] {e}");
+                    return EXIT_USAGE;
+                }
+            },
+            val if !val.starts_with('-') && ledger_path.is_none() => {
+                ledger_path = Some(PathBuf::from(val));
+            }
+            other => {
+                eprintln!("[vps-gate] unknown suggest option: {other}");
+                return EXIT_USAGE;
+            }
+        }
+        i += 1;
+    }
+
+    let Some(lp) = ledger_path else {
+        eprintln!("[vps-gate] suggest requires <LEDGER.jsonl>");
+        return EXIT_USAGE;
+    };
+
+    let (_, records) = match read_verified_ledger(&lp) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("[vps-gate] ledger verification failed: {e}");
+            return 1;
+        }
+    };
+
+    let out = synthesize_policy(&records, &policy_name);
+    if out.rules_generated == 0 {
+        eprintln!(
+            "[vps-gate] no allowlistable commands found in {} (analyzed={}, skipped_shells={}, skipped_unparseable={})",
+            lp.display(),
+            out.commands_analyzed,
+            out.skipped_shells.len(),
+            out.skipped_unparseable
+        );
+        return 1;
+    }
+
+    print!("{}", out.toml);
+    0
+}
+
 fn cmd_verify_ledger(args: &[String]) -> i32 {
     if args.len() != 1 {
         eprintln!("[vps-gate] verify-ledger requires exactly one <LEDGER.jsonl> path");
@@ -474,6 +705,7 @@ fn cmd_authorized_keys(args: &[String]) -> i32 {
     let mut pubkey_path: Option<PathBuf> = None;
     let mut binary_path = PathBuf::from("/usr/local/bin/vps-gate");
     let mut ledger_path: Option<PathBuf> = None;
+    let mut cli_mode: Option<PolicyMode> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -506,6 +738,13 @@ fn cmd_authorized_keys(args: &[String]) -> i32 {
                     return EXIT_USAGE;
                 }
             },
+            "--mode" => match next_val(args, &mut i, "--mode").and_then(parse_mode) {
+                Ok(m) => cli_mode = Some(m),
+                Err(e) => {
+                    eprintln!("[vps-gate] {e}");
+                    return EXIT_USAGE;
+                }
+            },
             other => {
                 eprintln!("[vps-gate] unknown authorized-keys option: {other}");
                 return EXIT_USAGE;
@@ -515,7 +754,9 @@ fn cmd_authorized_keys(args: &[String]) -> i32 {
     }
 
     let (Some(profile_path), Some(pubkey_path)) = (profile_path, pubkey_path) else {
-        eprintln!("[vps-gate] authorized-keys requires --profile <POLICY.toml> and --pubkey <KEY.pub>");
+        eprintln!(
+            "[vps-gate] authorized-keys requires --profile <POLICY.toml> and --pubkey <KEY.pub>"
+        );
         return EXIT_USAGE;
     };
 
@@ -585,6 +826,9 @@ fn cmd_authorized_keys(args: &[String]) -> i32 {
     if let Some(lp) = &ledger_path {
         command.push_str(&format!(" --ledger {}", lp.display()));
     }
+    if let Some(m) = cli_mode {
+        command.push_str(&format!(" --mode {m}"));
+    }
 
     if parts.len() > 2 {
         let comment = parts[2..].join(" ");
@@ -601,7 +845,10 @@ fn cmd_authorized_keys(args: &[String]) -> i32 {
 
 fn validate_authkeys_path(path: &Path, label: &str) -> Result<(), String> {
     if !path.is_absolute() {
-        return Err(format!("{label} path '{}' must be absolute", path.display()));
+        return Err(format!(
+            "{label} path '{}' must be absolute",
+            path.display()
+        ));
     }
     let s = path
         .to_str()

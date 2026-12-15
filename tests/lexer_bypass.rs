@@ -6,7 +6,8 @@ fn allows_clean_ops_commands() {
     assert_eq!(cmd.program, "systemctl");
     assert_eq!(cmd.args, vec!["--no-pager", "status", "nginx"]);
 
-    let cmd = parse_command("/usr/bin/journalctl -u app@1.service --since '2026-12-15 00:00:00'").unwrap();
+    let cmd = parse_command("/usr/bin/journalctl -u app@1.service --since '2026-12-15 00:00:00'")
+        .unwrap();
     assert_eq!(cmd.program, "/usr/bin/journalctl");
     assert_eq!(
         cmd.args,
@@ -39,7 +40,9 @@ fn rejects_command_chaining_pipes_and_redirections() {
     for (payload, expected) in payloads {
         match parse_command(payload) {
             Err(LexError::ShellMetacharacter { ch, .. }) => assert_eq!(ch, expected, "{payload}"),
-            other => panic!("expected ShellMetacharacter('{expected}') for {payload:?}, got {other:?}"),
+            other => {
+                panic!("expected ShellMetacharacter('{expected}') for {payload:?}, got {other:?}")
+            }
         }
     }
 }
@@ -62,7 +65,9 @@ fn rejects_subshells_expansion_globs_and_escapes() {
     for (payload, expected) in payloads {
         match parse_command(payload) {
             Err(LexError::ShellMetacharacter { ch, .. }) => assert_eq!(ch, expected, "{payload}"),
-            other => panic!("expected ShellMetacharacter('{expected}') for {payload:?}, got {other:?}"),
+            other => {
+                panic!("expected ShellMetacharacter('{expected}') for {payload:?}, got {other:?}")
+            }
         }
     }
 }
@@ -191,8 +196,7 @@ fn enforces_length_and_arg_count_budgets() {
         Err(LexError::CommandTooLong { .. })
     ));
 
-    let too_many = std::iter::repeat("a")
-        .take(MAX_ARGS + 1)
+    let too_many = std::iter::repeat_n("a", MAX_ARGS + 1)
         .collect::<Vec<_>>()
         .join(" ");
     assert_eq!(

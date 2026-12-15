@@ -64,7 +64,10 @@ impl fmt::Display for LexError {
                 write!(f, "argument count exceeds maximum {max} tokens")
             }
             LexError::ControlCharacter { byte, pos } => {
-                write!(f, "forbidden control byte 0x{byte:02x} at byte offset {pos}")
+                write!(
+                    f,
+                    "forbidden control byte 0x{byte:02x} at byte offset {pos}"
+                )
             }
             LexError::ForbiddenUnicode { ch, pos } => {
                 write!(
@@ -74,7 +77,10 @@ impl fmt::Display for LexError {
                 )
             }
             LexError::ShellMetacharacter { ch, pos } => {
-                write!(f, "forbidden shell metacharacter '{ch}' at byte offset {pos}")
+                write!(
+                    f,
+                    "forbidden shell metacharacter '{ch}' at byte offset {pos}"
+                )
             }
             LexError::UnterminatedQuote { quote, pos } => {
                 write!(f, "unterminated {quote} quote opened at byte offset {pos}")

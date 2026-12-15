@@ -4,11 +4,13 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
+use crate::landlock::{LandlockMode, LandlockSpec};
 use crate::lexer::ParsedCommand;
 
 pub const POLICY_VERSION: u32 = 1;
+pub const PILOT_URL: &str = "https://supranon.com/pilot";
 
 const FORBIDDEN_ENV_KEYS: &[&str] = &[
     "LD_PRELOAD",
@@ -34,17 +36,69 @@ const FORBIDDEN_ENV_KEYS: &[&str] = &[
     "TMPDIR",
 ];
 
-const SHELL_BINARIES: &[&str] = &[
+pub const SHELL_BINARIES: &[&str] = &[
     "sh", "bash", "dash", "zsh", "fish", "ksh", "csh", "tcsh", "ash", "busybox",
 ];
 
-const STATEFUL_BOUNDARY_BINARIES: &[&str] = &[
-    "psql", "mysql", "mariadb", "sqlite3", "mongosh", "redis-cli",
-    "python", "python3", "node", "perl", "ruby", "php", "lua", "awk", "gawk", "sed",
-    "docker", "podman", "kubectl", "helm", "nerdctl", "ctr",
-    "curl", "wget", "nc", "ncat", "socat", "ssh", "scp", "rsync",
-    "sudo", "su", "doas", "env", "find", "xargs", "tar", "vim", "vi", "nano",
+pub const STATEFUL_BOUNDARY_BINARIES: &[&str] = &[
+    "psql",
+    "mysql",
+    "mariadb",
+    "sqlite3",
+    "mongosh",
+    "redis-cli",
+    "python",
+    "python3",
+    "node",
+    "perl",
+    "ruby",
+    "php",
+    "lua",
+    "awk",
+    "gawk",
+    "sed",
+    "docker",
+    "podman",
+    "kubectl",
+    "helm",
+    "nerdctl",
+    "ctr",
+    "curl",
+    "wget",
+    "nc",
+    "ncat",
+    "socat",
+    "ssh",
+    "scp",
+    "rsync",
+    "sudo",
+    "su",
+    "doas",
+    "env",
+    "find",
+    "xargs",
+    "tar",
+    "vim",
+    "vi",
+    "nano",
 ];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PolicyMode {
+    #[default]
+    Enforce,
+    Audit,
+}
+
+impl fmt::Display for PolicyMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PolicyMode::Enforce => write!(f, "enforce"),
+            PolicyMode::Audit => write!(f, "audit"),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,6 +119,10 @@ pub struct PolicyMeta {
     pub ledger_path: Option<PathBuf>,
     #[serde(default = "default_true")]
     pub no_new_privs: bool,
+    #[serde(default)]
+    pub mode: PolicyMode,
+    #[serde(default)]
+    pub landlock: LandlockMode,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -125,6 +183,12 @@ pub struct Rule {
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     #[serde(default)]
+    pub landlock: Option<LandlockMode>,
+    #[serde(default)]
+    pub landlock_read_paths: Vec<PathBuf>,
+    #[serde(default)]
+    pub landlock_write_paths: Vec<PathBuf>,
+    #[serde(default)]
     pub timeout_secs: Option<u64>,
     #[serde(default)]
     pub cpu_secs: Option<u64>,
@@ -179,6 +243,7 @@ pub struct ExecutionPlan {
     pub env: BTreeMap<String, String>,
     pub limits: EffectiveLimits,
     pub no_new_privs: bool,
+    pub landlock: LandlockSpec,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,15 +267,44 @@ impl std::error::Error for PolicyError {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DenyReason {
-    NoMatchingBinary { program: String },
-    UnknownFlag { rule_id: String, flag: String },
-    DuplicateFlag { rule_id: String, flag: String },
-    UnexpectedFlagValue { rule_id: String, flag: String },
-    MissingFlagValue { rule_id: String, flag: String },
-    InvalidFlagValue { rule_id: String, flag: String, detail: String },
-    WrongArgCount { rule_id: String, expected: String, actual: usize },
-    InvalidPositionalArg { rule_id: String, index: usize, detail: String },
-    MultipleRulesFailed { program: String, reasons: Vec<String> },
+    NoMatchingBinary {
+        program: String,
+    },
+    UnknownFlag {
+        rule_id: String,
+        flag: String,
+    },
+    DuplicateFlag {
+        rule_id: String,
+        flag: String,
+    },
+    UnexpectedFlagValue {
+        rule_id: String,
+        flag: String,
+    },
+    MissingFlagValue {
+        rule_id: String,
+        flag: String,
+    },
+    InvalidFlagValue {
+        rule_id: String,
+        flag: String,
+        detail: String,
+    },
+    WrongArgCount {
+        rule_id: String,
+        expected: String,
+        actual: usize,
+    },
+    InvalidPositionalArg {
+        rule_id: String,
+        index: usize,
+        detail: String,
+    },
+    MultipleRulesFailed {
+        program: String,
+        reasons: Vec<String>,
+    },
 }
 
 impl DenyReason {
@@ -242,7 +336,10 @@ impl fmt::Display for DenyReason {
                 write!(f, "rule '{rule_id}': duplicate flag '{flag}' rejected")
             }
             DenyReason::UnexpectedFlagValue { rule_id, flag } => {
-                write!(f, "rule '{rule_id}': boolean flag '{flag}' does not accept a value")
+                write!(
+                    f,
+                    "rule '{rule_id}': boolean flag '{flag}' does not accept a value"
+                )
             }
             DenyReason::MissingFlagValue { rule_id, flag } => {
                 write!(f, "rule '{rule_id}': flag '{flag}' requires a value")
@@ -268,11 +365,9 @@ impl fmt::Display for DenyReason {
                 f,
                 "rule '{rule_id}': positional arg #{index} rejected: {detail}"
             ),
-            DenyReason::MultipleRulesFailed { program, reasons } => write!(
-                f,
-                "no rule matched '{program}': {}",
-                reasons.join("; ")
-            ),
+            DenyReason::MultipleRulesFailed { program, reasons } => {
+                write!(f, "no rule matched '{program}': {}", reasons.join("; "))
+            }
         }
     }
 }
@@ -337,8 +432,7 @@ impl Policy {
     }
 
     pub fn from_toml_str(raw: &str) -> Result<Self, PolicyError> {
-        let policy: Policy =
-            toml::from_str(raw).map_err(|e| PolicyError::Parse(e.to_string()))?;
+        let policy: Policy = toml::from_str(raw).map_err(|e| PolicyError::Parse(e.to_string()))?;
         policy.validate()?;
         Ok(policy)
     }
@@ -384,6 +478,18 @@ impl Policy {
                     "rule '{}' binary must point to a file",
                     rule.id
                 )));
+            }
+            for p in &rule.landlock_read_paths {
+                validate_absolute_clean_path(
+                    p,
+                    &format!("rule '{}' landlock_read_paths", rule.id),
+                )?;
+            }
+            for p in &rule.landlock_write_paths {
+                validate_absolute_clean_path(
+                    p,
+                    &format!("rule '{}' landlock_write_paths", rule.id),
+                )?;
             }
 
             let mut seen_flags = BTreeSet::new();
@@ -467,6 +573,16 @@ impl Policy {
         }
     }
 
+    pub fn default_limits(&self) -> EffectiveLimits {
+        EffectiveLimits {
+            timeout_secs: self.defaults.timeout_secs,
+            cpu_secs: self.defaults.cpu_secs,
+            memory_mb: self.defaults.memory_mb,
+            max_output_bytes: self.defaults.max_output_bytes,
+            fsize_mb: self.defaults.fsize_mb,
+        }
+    }
+
     pub fn evaluate(&self, cmd: &ParsedCommand) -> Result<ExecutionPlan, DenyReason> {
         let candidates: Vec<&Rule> = self
             .rules
@@ -502,6 +618,7 @@ impl Policy {
         let allowed_set: BTreeSet<&str> = rule.allowed_flags.iter().map(String::as_str).collect();
         let mut used_flags: BTreeSet<String> = BTreeSet::new();
         let mut resolved_args: Vec<String> = Vec::with_capacity(raw_args.len());
+        let mut matched_read_paths: Vec<PathBuf> = rule.landlock_read_paths.clone();
         let mut positional_count: usize = 0;
 
         let mut i = 0;
@@ -541,13 +658,18 @@ impl Policy {
                         }
                     };
 
-                    let resolved_val = val_matcher.match_value(val_str, true).map_err(|detail| {
-                        DenyReason::InvalidFlagValue {
-                            rule_id: rule.id.clone(),
-                            flag: flag_name.to_string(),
-                            detail,
-                        }
-                    })?;
+                    let resolved_val =
+                        val_matcher.match_value(val_str, true).map_err(|detail| {
+                            DenyReason::InvalidFlagValue {
+                                rule_id: rule.id.clone(),
+                                flag: flag_name.to_string(),
+                                detail,
+                            }
+                        })?;
+
+                    if matches!(val_matcher, ArgMatcher::PathUnder { .. }) {
+                        matched_read_paths.push(PathBuf::from(&resolved_val));
+                    }
 
                     if was_inline {
                         resolved_args.push(format!("{flag_name}={resolved_val}"));
@@ -595,6 +717,9 @@ impl Policy {
                         detail,
                     }
                 })?;
+                if matches!(matcher, ArgMatcher::PathUnder { .. }) {
+                    matched_read_paths.push(PathBuf::from(&resolved));
+                }
                 resolved_args.push(resolved);
                 positional_count += 1;
             }
@@ -618,13 +743,21 @@ impl Policy {
             });
         }
 
+        let ll_mode = rule.landlock.unwrap_or(self.policy.landlock);
+
         Ok(ExecutionPlan {
             rule_id: rule.id.clone(),
             binary: rule.binary.clone(),
             args: resolved_args,
             env: rule.env.clone(),
             limits: self.effective_limits(rule),
-            no_new_privs: self.policy.no_new_privs,
+            no_new_privs: self.policy.no_new_privs || ll_mode != LandlockMode::Off,
+            landlock: LandlockSpec {
+                mode: ll_mode,
+                binary: rule.binary.clone(),
+                read_paths: matched_read_paths,
+                write_paths: rule.landlock_write_paths.clone(),
+            },
         })
     }
 
@@ -637,6 +770,23 @@ impl Policy {
                 code: "NO_NEW_PRIVS_DISABLED",
                 rule_id: None,
                 message: "policy.no_new_privs is false; setuid/file-capability escalation is not blocked by PR_SET_NO_NEW_PRIVS".into(),
+            });
+        }
+        if self.policy.mode == PolicyMode::Audit {
+            findings.push(LintFinding {
+                severity: LintSeverity::Warning,
+                code: "AUDIT_MODE_ACTIVE",
+                rule_id: None,
+                message: "policy.mode is 'audit' (shadow mode); policy denials will execute directly and log 'would_deny' until switched to 'enforce'".into(),
+            });
+        }
+        if self.policy.landlock == LandlockMode::Off {
+            findings.push(LintFinding {
+                severity: LintSeverity::Warning,
+                code: "LANDLOCK_DISABLED",
+                rule_id: None,
+                message: "policy.landlock is 'off'; kernel filesystem confinement is disabled"
+                    .into(),
             });
         }
 
@@ -664,7 +814,7 @@ impl Policy {
                     code: "STATEFUL_EXECUTION_BOUNDARY",
                     rule_id: Some(rule.id.clone()),
                     message: format!(
-                        "rule '{}' allowlists '{}': argv gating verifies which binary launches, NOT SQL row impact, child processes, wire egress, or cross-session action caps. For kernel eBPF confinement and pre-commit wire custody, see https://supranon.com/?utm_source=vps-gate&utm_medium=cli&utm_campaign=lint-boundary",
+                        "rule '{}' allowlists '{}': argv + Landlock gating verifies binary launch and filesystem scope, NOT SQL row impact, child network egress, or cross-session action caps. Run 'vps-gate report' or see {PILOT_URL}?utm_source=vps-gate&utm_medium=cli&utm_campaign=lint-boundary",
                         rule.id, bin_name
                     ),
                 });
@@ -806,7 +956,9 @@ impl ArgMatcher {
                     .parse()
                     .map_err(|_| format!("'{input}' integer overflow"))?;
                 if parsed < *min || parsed > *max {
-                    return Err(format!("integer {parsed} outside allowed range {min}..={max}"));
+                    return Err(format!(
+                        "integer {parsed} outside allowed range {min}..={max}"
+                    ));
                 }
                 Ok(parsed.to_string())
             }
@@ -835,7 +987,9 @@ impl ArgMatcher {
                         || (*allow_at && b == b'@')
                 });
                 if !valid {
-                    return Err(format!("identifier '{input}' contains disallowed characters"));
+                    return Err(format!(
+                        "identifier '{input}' contains disallowed characters"
+                    ));
                 }
                 Ok(input.to_string())
             }
@@ -939,7 +1093,9 @@ fn validate_matcher(matcher: &ArgMatcher, ctx: &str) -> Result<(), PolicyError> 
     match matcher {
         ArgMatcher::Literal { value } => {
             if value.is_empty() {
-                return Err(PolicyError::Invalid(format!("{ctx}: literal cannot be empty")));
+                return Err(PolicyError::Invalid(format!(
+                    "{ctx}: literal cannot be empty"
+                )));
             }
         }
         ArgMatcher::Enum { values } => {
@@ -993,7 +1149,7 @@ fn validate_matcher(matcher: &ArgMatcher, ctx: &str) -> Result<(), PolicyError> 
     Ok(())
 }
 
-fn is_strict_base10_int(s: &str) -> bool {
+pub fn is_strict_base10_int(s: &str) -> bool {
     let bytes = s.as_bytes();
     if bytes.is_empty() {
         return false;
@@ -1002,11 +1158,10 @@ fn is_strict_base10_int(s: &str) -> bool {
     !digits.is_empty() && digits.iter().all(|b| b.is_ascii_digit())
 }
 
-fn is_valid_timespec(s: &str) -> bool {
+pub fn is_valid_timespec(s: &str) -> bool {
     if matches!(s, "today" | "yesterday" | "now") {
         return true;
     }
-    // Relative: "<N> <unit> ago"
     let parts: Vec<&str> = s.split(' ').collect();
     if parts.len() == 3 && parts[2] == "ago" {
         if let Ok(n) = parts[0].parse::<u32>() {
@@ -1029,18 +1184,27 @@ fn is_valid_timespec(s: &str) -> bool {
             }
         }
     }
-    // ISO-8601 subset: YYYY-MM-DD[ (T| )HH:MM[:SS]]
     let b = s.as_bytes();
     let is_digits = |slice: &[u8]| slice.iter().all(|c| c.is_ascii_digit());
     if b.len() < 10 {
         return false;
     }
-    if !(is_digits(&b[0..4]) && b[4] == b'-' && is_digits(&b[5..7]) && b[7] == b'-' && is_digits(&b[8..10])) {
+    if !(is_digits(&b[0..4])
+        && b[4] == b'-'
+        && is_digits(&b[5..7])
+        && b[7] == b'-'
+        && is_digits(&b[8..10]))
+    {
         return false;
     }
     match b.len() {
         10 => true,
-        16 => matches!(b[10], b' ' | b'T') && is_digits(&b[11..13]) && b[13] == b':' && is_digits(&b[14..16]),
+        16 => {
+            matches!(b[10], b' ' | b'T')
+                && is_digits(&b[11..13])
+                && b[13] == b':'
+                && is_digits(&b[14..16])
+        }
         19 => {
             matches!(b[10], b' ' | b'T')
                 && is_digits(&b[11..13])

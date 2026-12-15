@@ -2,91 +2,96 @@
 
 **Host-side OpenSSH `ForceCommand` capability gatekeeper for remote AI agents.**
 
-Single static Rust binary (`x86_64-unknown-linux-musl`), zero runtime daemon, zero `/bin/sh -c`. Drop it on a Linux VPS, bind an agent's SSH public key with `restrict,command="..."` in `authorized_keys`, and enforce typed command allowlists, symlink-safe path jails, kernel resource budgets, and a tamper-evident SHA-256 hash-chained execution ledger on the server itself.
+Single static Rust binary (`x86_64` & `aarch64` `musl`), zero runtime daemon, zero `/bin/sh -c`. Drop it on a Linux VPS, bind an agent's SSH key with `restrict,command="..."`, and enforce a strict POSIX-subset lexer, typed TOML allowlists, Linux **Landlock LSM** filesystem confinement, `RLIMIT` + process-group budgets, and a fail-closed SHA-256 hash-chained receipt ledger.
 
-## Why Host-Side `ForceCommand`?
+## Two-Layer Architecture
 
-Client-side MCP approval wrappers run on the caller's machine—they are accident guards, not security boundaries. If an agent gets prompt-injected or invokes `ssh` directly, a client wrapper disappears. On the server side, hand-rolled bash `ForceCommand` scripts routinely break under quote splicing, newline injection, option injection, or symlink escapes and leave no audit trail.
+~~~text
+AI Agent (Claude Code / OpenClaw / Codex)
+   │  ssh agent@vps "tail -n 20 /var/log/app/app.log"
+   ▼
+OpenSSH sshd  (restrict,command="vps-gate --profile ...", ExposeAuthInfo yes)
+   │
+   ├─► [Layer 1: vps-gate — SSH & Process Boundary (Open Source, Apache-2.0)]
+   │     1. Strict POSIX-subset lexer (zero /bin/sh, zero metacharacters/BiDi/splicing)
+   │     2. Typed TOML policy + symlink-safe canonical path_under
+   │     3. Fail-closed flock ledger preflight (refuses execution if tail tampered)
+   │     4. Direct execve + env_clear + PR_SET_NO_NEW_PRIVS + Linux Landlock LSM
+   │     5. Process-group (-pgid) SIGKILL + RLIMIT_CPU/AS/FSIZE + atomic output cap
+   │     6. Hash-chained JSONL receipts (vps-gate.receipt.v1 + SSH key fingerprint)
+   │
+   └─► [Layer 2: Stateful Runtime Boundary — see `vps-gate report`]
+         When rules allowlist psql / docker / python3 / curl across multi-session agents:
+         kernel eBPF confinement, pre-commit DB wire custody, credential-zero brokering,
+         and conserved cross-session budgets → https://supranon.com/pilot
+~~~
 
-`vps-gate` puts the boundary inside OpenSSH on the target VPS:
+## Reproducible Escape Benchmark (25 Attacks)
 
-- **No shell, ever:** Parses `SSH_ORIGINAL_COMMAND` with a strict POSIX-subset lexer and invokes pinned absolute binaries via direct `execve`. Rejects shell metacharacters, control bytes (`\0`, `\n`, `\r`), Unicode BiDi/zero-width spoofing, quote splicing, `ENV=VAL` prefixes, and interactive sessions.
-- **Typed capability policies (TOML):** Strict `deny_unknown_fields` schema with typed matchers (`literal`, `enum`, `int_range`, `ident`, `time_spec`, `path_under`). Rejects option injection (`-` in positional slots), duplicate flags, combined short flags, and `--` smuggling.
-- **Symlink- and traversal-proof `path_under`:** Rejects `..` lexically, inspects every component via `symlink_metadata` when `allow_symlinks = false`, canonicalizes against allowed roots, and passes the canonical path to `execve`.
-- **Hard process confinement:** Scrubs inherited environment variables (`env_clear()`), sets `PR_SET_NO_NEW_PRIVS`, isolates the child in its own process group (`setpgid(0, 0)`), enforces `RLIMIT_CPU` / `RLIMIT_AS` / `RLIMIT_FSIZE`, streams stdout/stderr through an atomic byte cap into SHA-256 hashers, and `SIGKILL`s the entire `-pgid` on timeout or output overflow.
-- **Fail-closed hash-chained ledger:** Acquires an exclusive `flock`, verifies tail hash integrity *before* running any allowed command, and appends SHA-256 hash-chained JSONL receipts with timestamp, client IP, OpenSSH `SHA256:` key fingerprint (via `ExposeAuthInfo yes`), command, verdict, matched rule, exit code, duration, and stdout/stderr digests.
-
-## Quickstart (Ubuntu / Debian VPS)
+Hand-rolled bash `ForceCommand` wrappers routinely fail under command chaining, newline injection, quote splicing, glob/env expansion, option injection, and symlink escapes. Run the reproducible benchmark against the compiled binary:
 
 ~~~bash
-# 1. Build static binary
+./bench/escape_demo.sh
+~~~
+
+Every run executes 25 concrete escape payloads side-by-side against a standard bash `case`/`eval` `ForceCommand` wrapper and `vps-gate`, then cryptographically verifies the resulting 25-entry deny ledger.
+
+## 5-Minute Adoption On-Ramp (Shadow Audit → Least-Privilege Enforce)
+
+Don't guess TOML rules blind. Start in `audit` mode, capture real agent traffic, synthesize a strict policy, inspect boundary coverage, and flip to `enforce`:
+
+~~~bash
+# 1. Build (or download a SLSA-attested static release binary)
 rustup target add x86_64-unknown-linux-musl
-cargo build --release --target x86_64-unknown-linux-musl
+cargo build --locked --release --target x86_64-unknown-linux-musl
 sudo install -m 0755 target/x86_64-unknown-linux-musl/release/vps-gate /usr/local/bin/vps-gate
 
-# 2. Install and lint a policy
+# 2. Start from a ready-made starter profile:
+#    - profiles/readonly-triage.toml     (zero-mutation SRE / Claude Code triage)
+#    - profiles/openclaw-vps-ops.toml    (self-hosted OpenClaw / Ubuntu VPS ops)
+#    - profiles/ops-agent.example.toml   (general systemd + journalctl + log tail)
 sudo mkdir -p /etc/vps-gate /var/log/vps-gate
-sudo cp profiles/ops-agent.example.toml /etc/vps-gate/ops-agent.toml
-vps-gate lint --profile /etc/vps-gate/ops-agent.toml
+sudo cp profiles/readonly-triage.toml /etc/vps-gate/agent.toml
 
-# 3. Dry-run commands before locking down SSH
-vps-gate check --profile /etc/vps-gate/ops-agent.toml --cmd "systemctl --no-pager status nginx"
-vps-gate check --profile /etc/vps-gate/ops-agent.toml --cmd "systemctl status nginx; id"
+# 3. Optional: onboard an existing agent in shadow audit mode
+#    (blocks shells & metacharacters immediately; logs policy misses as `would_deny`)
+vps-gate authorized-keys \
+  --profile /etc/vps-gate/agent.toml \
+  --pubkey ./agent_ed25519.pub \
+  --mode audit
 
-# 4. Generate a hardened authorized_keys line (enforces OpenSSH `restrict`)
-vps-gate authorized-keys --profile /etc/vps-gate/ops-agent.toml --pubkey ./agent_ed25519.pub
+# 4. Synthesize a least-privilege TOML policy from verified audit receipts
+vps-gate suggest /var/log/vps-gate/triage.jsonl --name prod-agent > /etc/vps-gate/agent.toml
+
+# 5. Lint host permissions and inspect Layer 1 vs. Layer 2 boundary coverage
+vps-gate lint --profile /etc/vps-gate/agent.toml
+vps-gate report --profile /etc/vps-gate/agent.toml --ledger /var/log/vps-gate/triage.jsonl
+
+# 6. Lock down authorized_keys in enforce mode (remove --mode audit)
+vps-gate authorized-keys --profile /etc/vps-gate/agent.toml --pubkey ./agent_ed25519.pub
 ~~~
 
-Append the emitted `restrict,command="..."` line to the target user's `~/.ssh/authorized_keys` (prefer a dedicated non-root user). Add `ExposeAuthInfo yes` to `/etc/ssh/sshd_config` and reload `sshd` to record exact SSH key fingerprints in receipts.
+Add `ExposeAuthInfo yes` to `/etc/ssh/sshd_config` and reload `sshd` so every receipt binds the exact OpenSSH `SHA256:` public key fingerprint.
+
+## Dry-Run, Verification & CLI Reference
 
 ~~~bash
-# 5. Verify the full receipt chain
-vps-gate verify-ledger /var/log/vps-gate/receipts.jsonl
+# Dry-run commands before deploying
+vps-gate check --profile profiles/readonly-triage.toml --cmd "uname -s" --json
+vps-gate check --profile profiles/readonly-triage.toml --cmd "uname -s; id"
+
+# Verify full SHA-256 hash chain from genesis
+vps-gate verify-ledger /var/log/vps-gate/triage.jsonl
 ~~~
-
-## Policy Example (`profiles/ops-agent.example.toml`)
-
-~~~toml
-[policy]
-version = 1
-name = "ops-agent-readonly-plus-restart"
-ledger_path = "/var/log/vps-gate/receipts.jsonl"
-no_new_privs = true
-
-[defaults]
-timeout_secs = 15
-cpu_secs = 10
-memory_mb = 256
-max_output_bytes = 262144
-fsize_mb = 16
-
-[[rule]]
-id = "systemctl-service-ops"
-binary = "/usr/bin/systemctl"
-allowed_flags = ["--no-pager"]
-args = [
-  { kind = "enum", values = ["status", "restart", "is-active"] },
-  { kind = "enum", values = ["nginx", "caddy", "app.service"] },
-]
-
-[[rule]]
-id = "app-log-tail"
-binary = "/usr/bin/tail"
-allowed_flags = ["-n"]
-flag_values = { "-n" = { kind = "int_range", min = 1, max = 500 } }
-args = [
-  { kind = "path_under", roots = ["/var/log/app"], allow_symlinks = false, extensions = ["log"] },
-]
-~~~
-
-## CLI & Exit Codes
 
 | Command | Purpose |
 | --- | --- |
-| `vps-gate --profile <P> [--ledger <L>]` | OpenSSH `ForceCommand` execution mode |
-| `vps-gate check --profile <P> --cmd <C> [--json]` | Dry-run lexer + policy evaluation |
-| `vps-gate lint --profile <P> [--no-host-check]` | Audit policy rules, host binary perms, and stateful boundaries |
-| `vps-gate verify-ledger <LEDGER.jsonl>` | Verify full SHA-256 receipt chain from genesis |
+| `vps-gate --profile <P> [--ledger <L>] [--mode enforce\|audit]` | OpenSSH `ForceCommand` execution mode |
+| `vps-gate check --profile <P> --cmd <C> [--json]` | Dry-run lexer + policy + Landlock plan |
+| `vps-gate lint --profile <P> [--no-host-check]` | Audit rules, host binary perms, and stateful boundaries |
+| `vps-gate report --profile <P> [--ledger <L>] [--json]` | Two-layer Boundary Coverage Report |
+| `vps-gate suggest <LEDGER.jsonl> [--name <N>]` | Synthesize least-privilege TOML from verified receipts |
+| `vps-gate verify-ledger <LEDGER.jsonl>` | Verify full SHA-256 receipt chain (`vps-gate.receipt.v1`) |
 | `vps-gate authorized-keys --profile <P> --pubkey <K>` | Emit a validated `restrict,command="..."` entry |
 
 | Exit Code | Meaning |
@@ -96,30 +101,37 @@ args = [
 | `74` | Fail-closed ledger IO error or corrupted tail detected before execution |
 | `124` | Child process group killed (`SIGKILL`) on wall-clock timeout |
 | `125` | Child process group killed (`SIGKILL`) on output byte cap overflow |
-| `126` | Command denied (interactive login, lexer, policy, or invalid policy file) |
+| `126` | Command denied (interactive login, lexer, policy, audit shell block, or invalid policy) |
 | `127` | Direct `execve` spawn failure |
 
-## Tests & Live `sshd` Verification
+## Kernel Confinement & Landlock LSM
+
+Every rule inherits `policy.landlock` (`best_effort` | `enforce` | `off`, default `best_effort`) and can narrow filesystem access with `landlock_read_paths` and `landlock_write_paths`. Any file validated by `path_under` is automatically added as read-only to the child's Landlock ruleset, and `landlock_restrict_self` executes inside `pre_exec` right after `PR_SET_NO_NEW_PRIVS`—closing TOCTOU windows at the Linux kernel boundary without requiring root privileges.
+
+## Verifying Official Releases (SLSA Provenance)
+
+Release builds publish static `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` binaries alongside `SHA256SUMS.txt` and Sigstore-backed GitHub Artifact Attestations:
+
+~~~bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+gh attestation verify vps-gate-v0.1.0-x86_64-unknown-linux-musl --repo SupranonTech/vps-gate
+~~~
+
+## Tests & Security Documentation
 
 ~~~bash
 cargo test --locked
 cargo test --locked --target x86_64-unknown-linux-musl
-cargo build --locked --release --target x86_64-unknown-linux-musl
 ./scripts/sshd_e2e.sh
+./bench/escape_demo.sh
 ~~~
 
-## Architectural Boundary
+- **[THREAT_MODEL.md](THREAT_MODEL.md)** — Trust boundaries, Layer 1 mitigations, and explicit non-goals.
+- **[SECURITY.md](SECURITY.md)** — Responsible disclosure (`security@supranon.com`) and operator hardening checklist.
 
-`vps-gate` is an `argv` and process-envelope gatekeeper for bounded operational commands (`systemctl`, `journalctl`, `tail`, `df`, `uname`, etc.). It is **not** a substitute for kernel- or protocol-level execution custody when an agent invokes stateful tools.
+## Moving Beyond SSH `ForceCommand` (Pilot Program)
 
-If you allowlist `psql`, `python3`, `docker`, `kubectl`, or `curl` (which `vps-gate lint` flags as `[BOUNDARY]`), `ForceCommand` gating verifies **which binary launched**, not:
-
-- What SQL rows a `psql` session deletes or mutates before `COMMIT`
-- What child processes, files, or outbound destinations an interpreter touches after `execve`
-- Whether concurrent SSH sessions violate an aggregate action/spend budget
-- Standing credentials exposed inside the host environment
-
-For kernel eBPF confinement, pre-commit database wire custody, credential-zero brokers, and conserved multi-session execution budgets, see **[Supranon](https://supranon.com/?utm_source=vps-gate&utm_medium=readme&utm_campaign=boundary)**.
+`vps-gate` gives you hard host-side containment for bounded VPS ops commands today, and emits forward-compatible `vps-gate.receipt.v1` hash-chained evidence streams. When your agents need to touch PostgreSQL, Docker/Kubernetes, Python runtimes, or external APIs with standing credentials, run `vps-gate report` to inspect your Layer 2 gaps and request a scoped architecture review or pilot at **[supranon.com/pilot](https://supranon.com/pilot?utm_source=vps-gate&utm_medium=readme&utm_campaign=pilot)**.
 
 ## License
 
