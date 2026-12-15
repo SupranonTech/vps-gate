@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  test-and-e2e:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install musl-tools and openssh-server
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq musl-tools openssh-server
+
+      - name: Install Rust toolchain + musl target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Run unit & adversarial integration tests (glibc)
+        run: cargo test --locked
+
+      - name: Run unit & adversarial integration tests (static musl)
+        run: cargo test --locked --target x86_64-unknown-linux-musl
+
+      - name: Build static musl release binary
+        run: |
+          cargo build --locked --release --target x86_64-unknown-linux-musl
+          file target/x86_64-unknown-linux-musl/release/vps-gate
+          ls -lh target/x86_64-unknown-linux-musl/release/vps-gate
+
+      - name: Run live OpenSSH sshd ForceCommand E2E harness
+        run: ./scripts/sshd_e2e.sh target/x86_64-unknown-linux-musl/release/vps-gate

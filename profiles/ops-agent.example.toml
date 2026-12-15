@@ -1,0 +1,37 @@
+[policy]
+version = 1
+name = "ops-agent-readonly-plus-restart"
+ledger_path = "/var/log/vps-gate/receipts.jsonl"
+no_new_privs = true
+
+[defaults]
+timeout_secs = 15
+cpu_secs = 10
+memory_mb = 256
+max_output_bytes = 262144
+fsize_mb = 16
+
+[[rule]]
+id = "systemctl-service-ops"
+binary = "/usr/bin/systemctl"
+allowed_flags = ["--no-pager"]
+args = [
+  { kind = "enum", values = ["status", "restart", "is-active"] },
+  { kind = "enum", values = ["nginx", "caddy", "app.service"] },
+]
+
+[[rule]]
+id = "journalctl-app-logs"
+binary = "/usr/bin/journalctl"
+allowed_flags = ["--no-pager", "-u", "-n", "--since"]
+flag_values = { "-u" = { kind = "ident", min_len = 2, max_len = 64, allow_dot = true, allow_at = true }, "-n" = { kind = "int_range", min = 1, max = 500 }, "--since" = { kind = "time_spec" } }
+args = []
+
+[[rule]]
+id = "app-log-tail"
+binary = "/usr/bin/tail"
+allowed_flags = ["-n"]
+flag_values = { "-n" = { kind = "int_range", min = 1, max = 500 } }
+args = [
+  { kind = "path_under", roots = ["/var/log/app"], allow_symlinks = false, extensions = ["log"] },
+]
