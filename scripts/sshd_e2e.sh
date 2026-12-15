@@ -13,6 +13,14 @@ if [[ ! -x "$BIN" ]]; then
 fi
 BIN="$(readlink -f "$BIN")"
 
+SUDO=()
+if [[ "$(id -u)" -ne 0 ]]; then
+  SUDO=(sudo)
+fi
+
+"${SUDO[@]}" mkdir -p /run/sshd
+"${SUDO[@]}" chmod 0755 /run/sshd
+
 mkdir -p "$WORK/logs" "$WORK/secret"
 printf '2026-12-15 INFO service started\n2026-12-15 INFO health ok\n' > "$WORK/logs/app.log"
 printf 'TOP_SECRET_TOKEN=live_999\n' > "$WORK/secret/prod.log"
@@ -65,29 +73,40 @@ LogLevel VERBOSE
 Subsystem sftp /bin/false
 EOF
 
-SSHD_CMD=(/usr/sbin/sshd -D -f "$WORK/sshd_config" -E "$WORK/sshd.log")
-if [[ "$(id -u)" -ne 0 ]]; then
-  SSHD_CMD=(sudo "${SSHD_CMD[@]}")
-fi
-
-"${SSHD_CMD[@]}" &
+"${SUDO[@]}" /usr/sbin/sshd -t -f "$WORK/sshd_config"
+"${SUDO[@]}" /usr/sbin/sshd -D -f "$WORK/sshd_config" -E "$WORK/sshd.log" &
 SSHD_PID=$!
 
 cleanup() {
   local rc=$?
-  if [[ "$(id -u)" -ne 0 ]]; then
-    sudo kill "$SSHD_PID" 2>/dev/null || true
-  else
-    kill "$SSHD_PID" 2>/dev/null || true
+  if [[ -f "$WORK/sshd.pid" ]]; then
+    "${SUDO[@]}" kill "$("${SUDO[@]}" cat "$WORK/sshd.pid")" 2>/dev/null || true
   fi
+  "${SUDO[@]}" kill "$SSHD_PID" 2>/dev/null || true
   if [[ "$rc" -ne 0 && -f "$WORK/sshd.log" ]]; then
     echo "=== sshd.log ===" >&2
-    cat "$WORK/sshd.log" >&2
+    "${SUDO[@]}" cat "$WORK/sshd.log" >&2 || true
   fi
-  rm -rf "$WORK"
+  "${SUDO[@]}" rm -rf "$WORK"
 }
 trap cleanup EXIT
-sleep 0.5
+
+READY=0
+for _ in $(seq 1 30); do
+  if python3 -c "import socket; s=socket.create_connection(('127.0.0.1', $PORT), 0.2); s.close()" 2>/dev/null; then
+    READY=1
+    break
+  fi
+  if ! kill -0 "$SSHD_PID" 2>/dev/null; then
+    echo "error: sshd exited prematurely before listening on 127.0.0.1:$PORT" >&2
+    exit 1
+  fi
+  sleep 0.1
+done
+if [[ "$READY" -ne 1 ]]; then
+  echo "error: timed out waiting for sshd on 127.0.0.1:$PORT" >&2
+  exit 1
+fi
 
 SSH_BASE=(
   ssh -p "$PORT"
