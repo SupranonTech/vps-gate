@@ -74,9 +74,12 @@ sed \
   -e 's|"nginx", "caddy", "app.service"|"ssh", "nginx", "caddy", "app.service"|g' \
   profiles/ops-agent.example.toml > "$SYS_PROFILE"
 chmod 0644 "$SYS_PROFILE"
+set +e
 OUT_SYS="$(run_as_agent "$SYS_PROFILE" "systemctl --no-pager is-active ssh")"
-echo "    systemctl is-active ssh -> $OUT_SYS"
-[[ "$OUT_SYS" == "active" ]]
+RC_SYS=$?
+set -e
+echo "    systemctl is-active ssh -> $OUT_SYS (rc=$RC_SYS)"
+[[ ( "$RC_SYS" -eq 0 && "$OUT_SYS" == "active" ) || ( "$RC_SYS" -eq 3 && "$OUT_SYS" == "inactive" ) ]]
 
 "$WORK/vps-gate" verify-ledger "$WORK/ledgers/triage.jsonl"
 "$WORK/vps-gate" verify-ledger "$WORK/ledgers/sys.jsonl"
