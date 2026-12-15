@@ -3,6 +3,8 @@ name = "vps-gate"
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
+repository = "https://github.com/SupranonTech/vps-gate"
+homepage = "https://supranon.com"
 description = "Host-side OpenSSH ForceCommand capability gatekeeper for remote AI agents"
 
 [dependencies]
